@@ -12,6 +12,11 @@
   hypothesis) and continues the path under that assumption, with a PoS penalty
   that is small when the guess is very likely. Every guess is reassessed at each
   reassessment step and the PoS of the paths that rely on it is adjusted.
+- When an action has several random outcomes, the search follows the likeliest
+  one but scores it by the whole action's expected PoS, so spreading an
+  action's result over many outcomes does not sink it. The other outcomes stay
+  on the list as dormant paths. Each such choice is tracked and rechecked at a
+  later reassessment: soon if the outcomes' PoS differ a lot, later if not.
 """
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -35,6 +40,18 @@ class Guess:
 
 
 @dataclass
+class Collapse:
+    """The choice to follow the likeliest of an action's random outcomes."""
+    state: Any                 # state the action was taken from
+    action: Any
+    chosen: Any                # next state followed
+    factor: float              # expected PoS of the action / PoS of the chosen outcome
+    spread: float              # probability-weighted std. dev. of the outcomes' PoS
+    due: int                   # reassessment count at which to recheck it
+    history: List[Tuple[int, float, float]] = field(default_factory=list)  # (round, factor, spread)
+
+
+@dataclass
 class Path:
     state: Any
     steps: Tuple[Any, ...]
@@ -42,10 +59,12 @@ class Path:
     value: float    # estimated probability of success from `state`
     guesses: Tuple[Tuple[str, Any], ...] = ()   # keys of the guesses this path relies on
     guess_factor: float = 1.0                    # combined PoS penalty of those guesses
+    collapses: Tuple[int, ...] = ()              # indexes of collapsed random outcomes
+    collapse_factor: float = 1.0                 # combined factor of those collapses
 
     @property
     def pos(self) -> float:
-        return self.weight * self.guess_factor * self.value
+        return self.weight * self.guess_factor * self.collapse_factor * self.value
 
 
 class RankedSearch:
@@ -67,6 +86,9 @@ class RankedSearch:
         assume: Optional[Callable[[Any, str, Any], Any]] = None,
         guess_threshold: float = 0.8,
         guess_penalty: Callable[[float], float] = lambda confidence: confidence,
+        spread_threshold: float = 0.05,
+        recheck_low_spread: int = 3,
+        recheck_high_spread: int = 1,
     ):
         """
         outcomes(state)        -> (action, prob, next_state, unknown_or_None);
@@ -85,6 +107,11 @@ class RankedSearch:
         guess_penalty(conf)    -> PoS multiplier for a guess held with confidence
                                   conf; the default (conf itself) gives a small
                                   penalty for a very likely guess
+        spread_threshold       -> outcomes whose PoS spread is below this are
+                                  treated as not affecting PoS
+        recheck_low_spread     -> reassessments until a low-spread choice of
+                                  outcome is rechecked
+        recheck_high_spread    -> the same, for a high-spread choice
         """
         self.start = start
         self.outcomes = outcomes
@@ -104,6 +131,10 @@ class RankedSearch:
         self.guess_penalty = guess_penalty
         self.round = 0
         self.guesses: Dict[Tuple[str, Any], Guess] = {}
+        self.spread_threshold = spread_threshold
+        self.recheck_low_spread = recheck_low_spread
+        self.recheck_high_spread = recheck_high_spread
+        self.collapses: List[Collapse] = []
         self.active_log: List[List[Tuple[Tuple[Any, ...], Any]]] = []
         self.dormant_log: List[List[Tuple[Tuple[Any, ...], Any]]] = []
         self.expanded: List[Tuple[Any, Any]] = []   # (state, action) actually taken
@@ -113,6 +144,7 @@ class RankedSearch:
     def _children(self, parent: Path) -> List[Path]:
         out: List[Path] = []
         unknowns = set()
+        random_outcomes: Dict[Any, List[Tuple[float, Any]]] = {}
         for action, prob, nxt, unknown in self.outcomes(parent.state):
             if not self.feasible(parent.state, action):
                 self.rejected_by_physics += 1
@@ -124,9 +156,14 @@ class RankedSearch:
             if unknown is not None:
                 unknowns.add(unknown)
             self.expanded.append((parent.state, action))
+            if unknown is None:
+                random_outcomes.setdefault(action, []).append((prob, nxt))
+                continue
             child = self._child(parent, action, prob, nxt, hypothesis)
             if child is not None:
                 out.append(child)
+        for action, results in random_outcomes.items():
+            out.extend(self._random_children(parent, action, results))
         for u in sorted(unknowns):
             infos = list(self.info_actions(parent.state, u))
             if not infos:
@@ -156,7 +193,69 @@ class RankedSearch:
             if hypothesis not in guesses:
                 guesses = guesses + (hypothesis,)
         return Path(nxt, parent.steps + (action,), weight, self.value(nxt),
-                    guesses, self._factor(guesses))
+                    guesses, self._factor(guesses),
+                    parent.collapses, parent.collapse_factor)
+
+    def _random_children(self, parent: Path, action: Any,
+                         results: List[Tuple[float, Any]]) -> List[Path]:
+        """Children for an action whose outcome is random (no unknown involved).
+
+        With one outcome this is an ordinary child. With several, the likeliest
+        is followed, carrying the probability of the whole action and the factor
+        E[value] / value(chosen), so its PoS equals the action's expected PoS.
+        The other outcomes become ordinary (dormant) children.
+        """
+        children = [self._child(parent, action, prob, nxt) for prob, nxt in results]
+        if len(results) < 2:
+            return children
+        i = max(range(len(results)), key=lambda j: results[j][0])
+        chosen = children[i]
+        factor, spread = self._expectation(results, chosen.value)
+        if factor is None:
+            return children   # chosen outcome has no PoS of its own; keep them all
+        c = Collapse(parent.state, action, results[i][1], factor, spread,
+                     self.reassessments + self._interval(spread),
+                     [(self.round, factor, spread)])
+        self.collapses.append(c)
+        chosen.weight = parent.weight * sum(p for p, _ in results)
+        chosen.collapses = parent.collapses + (len(self.collapses) - 1,)
+        chosen.collapse_factor = parent.collapse_factor * factor
+        return children
+
+    def _expectation(self, results, chosen_value):
+        total = sum(p for p, _ in results)
+        values = [self.value(nxt) for _, nxt in results]
+        if total <= 0 or chosen_value <= 0:
+            return None, 0.0
+        mean = sum(p * v for (p, _), v in zip(results, values)) / total
+        var = sum(p * (v - mean) ** 2 for (p, _), v in zip(results, values)) / total
+        return mean / chosen_value, var ** 0.5
+
+    def _interval(self, spread: float) -> int:
+        if spread < self.spread_threshold:
+            return self.recheck_low_spread
+        return self.recheck_high_spread
+
+    def _recheck_collapses(self) -> None:
+        """Re-evaluate each choice of outcome that is due, with current values."""
+        for c in self.collapses:
+            if c.due > self.reassessments:
+                continue
+            results = [(p, nxt) for a, p, nxt, u in self.outcomes(c.state)
+                       if a == c.action and u is None]
+            chosen = [nxt for _, nxt in results if nxt == c.chosen]
+            factor, spread = (self._expectation(results, self.value(c.chosen))
+                              if chosen else (None, 0.0))
+            c.factor = 0.0 if factor is None else factor
+            c.spread = spread
+            c.due = self.reassessments + self._interval(spread)
+            c.history.append((self.round, c.factor, c.spread))
+
+    def _collapse_factor(self, path: Path) -> float:
+        f = 1.0
+        for i in path.collapses:
+            f *= self.collapses[i].factor
+        return f
 
     def _register(self, unknown: str, value: Any) -> Guess:
         key = (unknown, value)
@@ -180,7 +279,8 @@ class RankedSearch:
         nxt = self.assume(parent.state, unknown, value)
         guesses = parent.guesses + ((key,) if key not in parent.guesses else ())
         return Path(nxt, parent.steps + (("assume", unknown, value),), parent.weight,
-                    self.value(nxt), guesses, self._factor(guesses))
+                    self.value(nxt), guesses, self._factor(guesses),
+                    parent.collapses, parent.collapse_factor)
 
     def _factor(self, keys: Tuple[Tuple[str, Any], ...]) -> float:
         f = 1.0
@@ -204,9 +304,11 @@ class RankedSearch:
                 self.reassessments += 1
                 if self.belief is not None:
                     self._reassess_guesses()
+                self._recheck_collapses()
                 for p in store:
                     p.value = self.value(p.state)
                     p.guess_factor = self._factor(p.guesses)
+                    p.collapse_factor = self._collapse_factor(p)
             # Paths resting on a refuted guess have PoS 0 and drop out here.
             store = [p for p in store if p.pos >= self.min_pos]
             store.sort(key=lambda p: p.pos, reverse=True)

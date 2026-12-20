@@ -41,8 +41,25 @@ design apart from a standard tree search is that live and dormant paths are
   first prototype.)
 - **Scenario weighting.** An action with uncertain outcomes creates one child
   path per outcome. Its `weight` is the probability of that branch history, so
-  unlikely scenarios sink down the list instead of being followed. (See Known
-  issues: when one action fans out into many outcomes, this under-ranks it.)
+  unlikely scenarios sink down the list instead of being followed.
+- **Random outcomes are scored by the whole action.** Ranking outcome by outcome
+  would under-rank an action whose result is spread over many outcomes. For
+  example, an action that lands in one of 10 places, each followed by 95%
+  success, would give every child PoS 0.1 × 0.95 = 0.095 and lose to a 40%
+  alternative. So when an action has several random outcomes (outcomes with no
+  unknown attached), the search:
+  1. follows the **likeliest** outcome, scored by the action's expected PoS,
+     Σ P(outcome) × value(outcome). It carries the whole action's probability
+     and a factor E[value] / value(chosen), which is below 1 when the outcomes
+     not followed are worse;
+  2. keeps the other outcomes on the list as ordinary dormant paths, which can
+     rise if the chosen one loses ground;
+  3. records the choice in `search.collapses` with the outcomes' PoS spread
+     (probability-weighted standard deviation), and rechecks it with current
+     values at a later reassessment: after `recheck_low_spread` reassessments if
+     the spread is below `spread_threshold` (the randomness hardly affects PoS),
+     or after `recheck_high_spread` if not. A recheck updates the factor for
+     every path that relies on the choice.
 - **Periodic reassessment.** Every `reassess_every` rounds, all stored values are
   refreshed with current evidence and the list is re-sorted.
 - **Physics filter.** Every candidate action passes a `feasible(state, action)`
@@ -89,7 +106,8 @@ design apart from a standard tree search is that live and dormant paths are
 
 Tuning parameters: `top_k` (3), `store_max` (40), `reassess_every` (3),
 `budget` (60 rounds), `min_pos` (1e-6), `guess_threshold` (0.8),
-`guess_penalty` (`confidence -> confidence`).
+`guess_penalty` (`confidence -> confidence`), `spread_threshold` (0.05),
+`recheck_low_spread` (3 reassessments), `recheck_high_spread` (1).
 
 ### Example
 
@@ -144,7 +162,10 @@ each with its own success probability.
 | `test_guess_penalty_is_small_when_guess_is_likely` | A guessed path's PoS is weight × confidence × value. |
 | `test_reassessment_confirms_guess` | Reassessment raises a guess's confidence to 1 when evidence confirms it, removing the penalty. |
 | `test_refuted_guess_removes_paths_that_rely_on_it` | When evidence refutes a guess, paths that relied on it leave the list. |
-| `test_outcome_fanout_does_not_hide_the_better_action` | Expected to fail (`xfail`): demonstrates the fan-out issue below. |
+| `test_outcome_fanout_does_not_hide_the_better_action` | The 10-outcome, 95% action beats the 40% action, and the other outcomes stay dormant. |
+| `test_collapse_scores_chosen_outcome_by_whole_action` | The likeliest outcome is followed with the action's expected PoS; a high spread means an early recheck. |
+| `test_low_spread_choice_is_rechecked_later` | Outcomes with equal PoS give no penalty and a late recheck. |
+| `test_recheck_revises_choice_when_outcomes_change` | When an outcome not followed turns bad, the recheck lowers the PoS and brings the next recheck forward. |
 
 `test_pruned_search.py` has four more tests for the earlier prototype: it finds
 the goal with and without reassessment, prunes paths, and respects its budget.
@@ -155,15 +176,13 @@ reassessment improves results.
 
 ## Known issues
 
-- **Outcome fan-out dilutes PoS.** PoS ranks individual outcomes, but the agent
-  chooses actions. If an action's result is spread over many outcomes (for
-  example, randomness lands it in one of 10 places), every child gets about a
-  tenth of the weight, so none may rank high enough to be followed, even when
-  the action as a whole is very likely to succeed. In
-  `test_outcome_fanout_does_not_hide_the_better_action`, "careful" (40% success)
-  is followed instead of "drive" (95%), because each "drive" child has PoS
-  0.1 × 0.95 = 0.095. Ranking by action, with each action scored by
-  the sum of its outcomes' PoS, would fix this.
+- A low-spread choice of outcome is not rechecked until `recheck_low_spread`
+  reassessments later, so a change in an outcome not being followed can go
+  unnoticed until then.
+- The chosen outcome carries the action's whole probability while the other
+  outcomes stay on the list with their own, so the list as a whole counts that
+  probability more than once. This affects ranking only, not the PoS reported
+  for the chosen path.
 - Guesses are only reassessed at reassessment rounds, so a path can be expanded
   on a guess that has already been refuted until the next one.
 - Values are exact in the toy world. A noisy or learned estimator is needed to

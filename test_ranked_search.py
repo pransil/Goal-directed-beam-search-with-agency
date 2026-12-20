@@ -108,11 +108,9 @@ def test_refuted_guess_removes_paths_that_rely_on_it():
     assert result is None, "with the bridge out the goal cannot be reached"
 
 
-@pytest.mark.xfail(strict=True, reason="known issue: outcome fan-out dilutes PoS (README)")
 def test_outcome_fanout_does_not_hide_the_better_action():
-    """Point 1 of the design review: an action whose result is spread over many
-    equally likely outcomes gets a low PoS on every child, even though the
-    action succeeds far more often than the alternative.
+    """An action whose result is spread over many equally likely outcomes must
+    not lose to a worse action just because each outcome is unlikely.
 
     "careful" reaches A for sure and then succeeds 40% of the time.
     "drive" lands in one of 10 places, each followed by a 95% success.
@@ -133,14 +131,77 @@ def test_outcome_fanout_does_not_hide_the_better_action():
     search = RankedSearch("S", outcomes, lambda s, u: [], lambda s: s == "G",
                           lambda s: values.get(s, 0.95), lambda s, a: True, top_k=1)
     result = search.run()
-    # Today the search follows "careful" (40%) instead of "drive" (95%),
-    # because each "drive" child has PoS 0.1 * 0.95 = 0.095 < 0.4.
-    assert result.steps[0] == "drive"
+    # Scored outcome by outcome, each "drive" child would have PoS
+    # 0.1 * 0.95 = 0.095 < 0.4, and "careful" (40%) would be followed.
+    assert result.steps == ("drive", "finish")
+    assert result.pos == pytest.approx(0.95)
+    # The other nine outcomes stay on the list as dormant paths.
+    dormant = {st for rnd in search.dormant_log for _, st in rnd}
+    assert {f"B{i}" for i in range(1, n)} <= dormant
+
+
+def _two_outcome_search(values, **kw):
+    """S --drive--> B0 (60%) or B1 (40%), then a 15-step walk to the goal."""
+    def outcomes(s):
+        if s == "S":
+            yield "drive", 0.6, ("B", 0, 0), None
+            yield "drive", 0.4, ("B", 1, 0), None
+        elif s[2] < 15:
+            yield "walk", 1.0, ("B", s[1], s[2] + 1), None
+
+    def value(s):
+        if s == "S":
+            return 0.9
+        return 1.0 if s[2] >= 15 else values[s[1]]
+
+    return RankedSearch("S", outcomes, lambda s, u: [], lambda s: s != "S" and s[2] >= 15,
+                        value, lambda s, a: True, top_k=1, **kw)
+
+
+def test_collapse_scores_chosen_outcome_by_whole_action():
+    search = _two_outcome_search({0: 0.9, 1: 0.3})
+    parent = Path("S", (), 1.0, 0.9)
+    chosen, other = search._children(parent)
+    assert chosen.state == ("B", 0, 0), "the likeliest outcome is followed"
+    assert chosen.pos == pytest.approx(0.6 * 0.9 + 0.4 * 0.3)   # expected PoS of "drive"
+    assert other.pos == pytest.approx(0.4 * 0.3)                 # dormant alternative
+    c = search.collapses[0]
+    assert c.spread == pytest.approx((0.6 * 0.24 ** 2 + 0.4 * 0.36 ** 2) ** 0.5)
+    assert c.due == search.recheck_high_spread, "outcomes differ, so recheck soon"
+
+
+def test_low_spread_choice_is_rechecked_later():
+    search = _two_outcome_search({0: 0.9, 1: 0.9})
+    search._children(Path("S", (), 1.0, 0.9))
+    c = search.collapses[0]
+    assert c.spread == pytest.approx(0.0) and c.factor == pytest.approx(1.0)
+    assert c.due == search.recheck_low_spread
+
+
+def test_recheck_revises_choice_when_outcomes_change():
+    values = {0: 0.9, 1: 0.9}
+
+    def on_round(rnd):
+        if rnd >= 4:
+            values[1] = 0.2      # the outcome not followed turns bad
+
+    search = _two_outcome_search(values, on_round=on_round)
+    result = search.run()
+    c = search.collapses[0]
+    rounds = [r for r, _, _ in c.history]
+    # Created in round 0 with no spread, so it is not rechecked until the 3rd
+    # reassessment (round 9); the spread found there makes the next one come
+    # after a single reassessment (round 12).
+    assert rounds[:3] == [0, 9, 12]
+    assert c.history[0][1] == pytest.approx(1.0)
+    assert c.history[1][1] == pytest.approx((0.6 * 0.9 + 0.4 * 0.2) / 0.9)
+    assert c.history[1][2] > search.spread_threshold
+    assert result is not None and result.collapse_factor == pytest.approx(c.factor)
 
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
-        if name.startswith("test_") and not hasattr(fn, "pytestmark"):
+        if name.startswith("test_"):
             fn()
             print("PASS", name)
     result, s = run()
