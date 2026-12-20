@@ -102,6 +102,8 @@ def standard_agents(calls: int = 150):
         Search("ranked+reassess", calls, top_k=3, store_max=40, reassess_every=3),
         CountedSearch("counted", calls, verify_n=1, final_reserve=0, goal_on_top=True,
                       top_k=3, store_max=40, reassess_every=10 ** 9),
+        BackupCountedSearch("counted+backup", calls, verify_n=1, final_reserve=0,
+                            goal_on_top=True, top_k=3, store_max=40, reassess_every=10 ** 9),
     ]
 
 
@@ -127,3 +129,30 @@ class CountedSearch(Search):
             is_goal=p.is_goal, value=p.estimate, feasible=lambda s, a: True,
             belief=p.belief, assume=p.assume,
             cache=self.cache if self.keep_cache else {}, **kw)
+
+
+class BackupCountedSearch(CountedSearch):
+    """`counted`, but the first action is argmax of the expectimax backup over
+    the explored state graph (backup_search.py)."""
+
+    def __init__(self, name: str, calls: int = 150, mix: float = 0.0, **search_kw):
+        super().__init__(name, calls, **search_kw)
+        self.mix = mix
+
+    def make(self, state):
+        from backup_search import BackupCountedSearch as B
+        p = self.p
+        kw = dict(budget=10 ** 6, max_value_calls=self.calls)
+        kw.update(self.kw)
+        return B(start=state, outcomes=p.transitions, info_actions=lambda s, u: (),
+                 is_goal=p.is_goal, value=p.estimate, feasible=lambda s, a: True,
+                 belief=p.belief, assume=p.assume, mix=self.mix,
+                 cache=self.cache if self.keep_cache else {}, **kw)
+
+    def act(self, state):
+        s = self.make(state)
+        result = s.run()
+        a = s.best_action() or first_action(result) or first_action(s.best)
+        if a is None:
+            return self._fallback(state)
+        return a
