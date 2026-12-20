@@ -68,6 +68,10 @@ class Path:
         return self.weight * self.guess_factor * self.collapse_factor * self.value
 
 
+class _OutOfBudget(Exception):
+    pass
+
+
 class RankedSearch:
     def __init__(
         self,
@@ -90,6 +94,7 @@ class RankedSearch:
         spread_threshold: float = 0.05,
         recheck_low_spread: int = 3,
         recheck_high_spread: int = 1,
+        max_value_calls: Optional[int] = None,
         info_cost: Callable[[Any, Any], float] = lambda state, action: 0.0,
         min_info_gain: float = 0.0,
     ):
@@ -115,6 +120,9 @@ class RankedSearch:
         recheck_low_spread     -> reassessments until a low-spread choice of
                                   outcome is rechecked
         recheck_high_spread    -> the same, for a high-spread choice
+        max_value_calls        -> stop once value() has been called this many
+                                  times (a compute budget); run() then returns
+                                  None and `best` holds the highest-PoS path
         info_cost(state, a)    -> fraction of PoS lost by taking information
                                   action a (time, risk); 0 by default
         min_info_gain          -> an information action is proposed only if it
@@ -126,7 +134,10 @@ class RankedSearch:
         self.outcomes = outcomes
         self.info_actions = info_actions
         self.is_goal = is_goal
-        self.value = value
+        self._value = value
+        self.max_value_calls = max_value_calls
+        self.value_calls = 0
+        self.best: Optional[Path] = None   # highest-PoS path at the last sort
         self.feasible = feasible
         self.top_k = top_k
         self.store_max = store_max
@@ -152,6 +163,12 @@ class RankedSearch:
         self.expanded: List[Tuple[Any, Any]] = []   # (state, action) actually taken
         self.rejected_by_physics = 0
         self.reassessments = 0
+
+    def value(self, state: Any) -> float:
+        if self.max_value_calls is not None and self.value_calls >= self.max_value_calls:
+            raise _OutOfBudget
+        self.value_calls += 1
+        return self._value(state)
 
     def _children(self, parent: Path) -> List[Path]:
         out: List[Path] = []
@@ -330,6 +347,12 @@ class RankedSearch:
             g.history.append((self.round, g.confidence))
 
     def run(self) -> Optional[Path]:
+        try:
+            return self._run()
+        except _OutOfBudget:
+            return None
+
+    def _run(self) -> Optional[Path]:
         store = [Path(self.start, (), 1.0, self.value(self.start))]
         for rnd in range(self.budget):
             self.round = rnd
@@ -351,6 +374,7 @@ class RankedSearch:
             del store[self.store_max:]
             if not store:
                 return None
+            self.best = store[0]
             # A path that reaches the goal is returned once it ranks first, so a
             # likelier plan still being worked on is not cut short by it.
             if self.is_goal(store[0].state):

@@ -9,6 +9,14 @@ of them lose ground.
 > **Status:** early prototype. The ranked search, its toy world and the tests are
 > in this repository. The planner and evaluator agents described below are
 > planned work.
+>
+> **Benchmark results:** a closed-loop benchmark (grid worlds plus a pymunk
+> mobile-robot world, with a noisy value estimator) and six rounds of design
+> changes are summarised in [`results/SUMMARY.md`](results/SUMMARY.md). The best
+> design found is `graph_search.py`: one cached estimate per state, expectimax
+> backup over the explored graph, and expansion of the open tips of the
+> backed-up plan. It scores 0.465 against 0.289 for `ranked_search.py` (the
+> oracle scores about 0.47).
 
 ## Files
 
@@ -21,6 +29,12 @@ of them lose ground.
 | `test_barrier.py` | Tests for the barrier example |
 | `pruned_search.py` | The earlier prototype, superseded by `ranked_search.py` |
 | `test_pruned_search.py` | Tests for the earlier prototype |
+| `graph_search.py` | The best design found by the benchmark rounds (`GraphSearch`) |
+| `counted_search.py`, `backup_search.py`, `select_search.py` | The round 1–3 steps that led to it, built on `ranked_search.py` |
+| `bench/` | Benchmark: grid worlds, pymunk robot world, noisy estimator, agents, harness, `evaluate.py` |
+| `experiments/` | Round 6 ideas not adopted: decision-flip tip choice, exact-bounds stopping |
+| `results/` | `SUMMARY.md`, `rounds_log.md` and the evaluation tables of each round |
+| `test_*.py` | Tests for all of the above (`pytest`) |
 
 ## The idea
 
@@ -169,7 +183,10 @@ for kw in (dict(look_cost=0.02), dict(look_cost=0.10), dict(can_look=False)):
 # {'can_look': False} ('grip_square', 'deliver') 0.855 (('shape', 'square'),)
 ```
 
-The search itself needs only the Python standard library. To run the tests:
+The search itself needs only the Python standard library. The benchmark's robot
+world needs `pymunk` (`pip install pymunk`). To run the benchmark:
+`python -m bench.evaluate` (about 10 minutes; robot models are cached in `.cache/`).
+To run the tests:
 
 ```bash
 python3 -m venv .venv
