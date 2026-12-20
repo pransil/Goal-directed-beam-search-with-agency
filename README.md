@@ -25,6 +25,8 @@ of them lose ground.
 | `ranked_search.py` | The current prototype: the ranked-list search loop |
 | `world.py` | The toy world it is tested on |
 | `test_ranked_search.py` | Tests for the ranked search |
+| `barrier.py` | Example world: an item hidden behind a visual barrier |
+| `test_barrier.py` | Tests for the barrier example |
 | `pruned_search.py` | The earlier prototype, superseded by `ranked_search.py` |
 | `test_pruned_search.py` | Tests for the earlier prototype |
 | `graph_search.py` | The best design found by the benchmark rounds (`GraphSearch`) |
@@ -80,9 +82,14 @@ design apart from a standard tree search is that live and dormant paths are
   check before it joins the list, so every path on the list is physically
   possible. Rejected actions are counted.
 - **Unknown information.** When a path's next step depends on something unknown,
-  the system looks for an action that would reveal it (`info_actions`). If one
-  exists, it becomes a candidate path. If none exists, the system does not ask
-  the user; it continues as best it can:
+  the system looks for an action that would reveal it (`info_actions`). Such an
+  action is proposed as a candidate path only if it is worth its cost: the
+  path's expected PoS after taking it (each thing it might learn, times the PoS
+  of the best plan once that is known, less `info_cost`) must beat the best way
+  to continue without it, a guess included, by at least `min_info_gain`. Each
+  assessment is logged in `search.info_assessments`. If no such action exists,
+  or none is worth it, the system does not ask the user; it continues as best
+  it can:
   - If the likeliest value of the unknown is at least `guess_threshold`
     probable, it makes a **guess**: a new path continues from the same state with
     the unknown assumed to have that value (an `("assume", unknown, value)`
@@ -101,6 +108,9 @@ design apart from a standard tree search is that live and dormant paths are
   reaches 1 is confirmed and carries no penalty; one that falls to 0 is refuted,
   and the paths relying on it drop off the list. The returned path lists the
   guesses its plan rests on in `path.guesses`.
+- **Stopping.** A path that reaches the goal is returned once it ranks first on
+  the list, so a better plan that is still being worked on is not cut short by
+  a worse one that happens to finish first.
 - **Bounded store.** The list is capped at `store_max`; the lowest-PoS paths are
   dropped, as are paths below `min_pos`.
 
@@ -115,13 +125,15 @@ design apart from a standard tree search is that live and dormant paths are
 | `is_goal` | `state -> bool` | Goal test |
 | `value` | `state -> float` | Estimated success probability from `state` |
 | `feasible` | `(state, action) -> bool` | Physics check |
+| `info_cost` (optional) | `(state, action) -> float` | Fraction of PoS lost by taking an information action (time, risk); 0 by default |
 | `belief` (optional) | `unknown -> {value: prob}` | Current evidence about an unknown; enables guesses |
 | `assume` (optional) | `(state, unknown, value) -> state` | The state with the unknown taken to have that value |
 
 Tuning parameters: `top_k` (3), `store_max` (40), `reassess_every` (3),
 `budget` (60 rounds), `min_pos` (1e-6), `guess_threshold` (0.8),
 `guess_penalty` (`confidence -> confidence`), `spread_threshold` (0.05),
-`recheck_low_spread` (3 reassessments), `recheck_high_spread` (1).
+`recheck_low_spread` (3 reassessments), `recheck_high_spread` (1),
+`min_info_gain` (0).
 
 ### Example
 
@@ -135,6 +147,40 @@ best = search.run()
 print(best.steps, best.pos, best.guesses)  # guesses the plan relies on
 for (unknown, value), g in search.guesses.items():
     print(unknown, value, g.status, g.history)  # confidence at each reassessment
+```
+
+### Example: an item behind a visual barrier
+
+Unknown information is often just something that cannot be seen yet. In
+`barrier.py`, the agent must pick up an item and deliver it, but the item is
+behind a barrier. It is a square (95%) or a circle (5%), and picking it up
+needs the matching grip, which works 90% of the time.
+
+- **If the agent knows how to get around the barrier**, walking around to look
+  is proposed only if what it reveals is worth more than the walk costs.
+  Looking and then using the right grip gives 90% × (1 − cost). Guessing
+  "square" without looking gives 95% × 90% = 85.5%. At a 2% cost, looking gives
+  88.2% and is chosen. At a 10% cost it gives 81%, so the agent skips it and
+  guesses "square".
+- **If it does not know how to get around the barrier**, it guesses the likelier
+  shape, square, and plans on it. The plan's PoS carries a 5% penalty, the
+  chance the guess is wrong. The guess is tracked and reassessed like any
+  other, so if `belief` later reported a circle, every path that relied on
+  "square" would drop off the list. (In this example `belief` does not change.)
+- If the shape were a coin flip (50/50), a blind grip would succeed only 45% of
+  the time, so looking is worth it even at a 10% cost (81%).
+
+```python
+from ranked_search import RankedSearch
+from barrier import make_barrier_world
+
+for kw in (dict(look_cost=0.02), dict(look_cost=0.10), dict(can_look=False)):
+    search = RankedSearch(**make_barrier_world(p_square=0.95, **kw))
+    best = search.run()
+    print(kw, best.steps, round(best.pos, 3), best.guesses)
+# {'look_cost': 0.02} ('look_around', 'grip_square', 'deliver') 0.882 ()
+# {'look_cost': 0.1} ('grip_square', 'deliver') 0.855 (('shape', 'square'),)
+# {'can_look': False} ('grip_square', 'deliver') 0.855 (('shape', 'square'),)
 ```
 
 The search itself needs only the Python standard library. The benchmark's robot
@@ -159,7 +205,10 @@ each with its own success probability.
 - `belief` reports the prior until round `reveal_at` (if set), then the true
   state `bridge_truth` with certainty. This lets the tests confirm or refute a
   guess partway through a run.
-- An `inspect` action from positions 7–9 reveals the bridge state.
+- An `inspect` action from positions 7–9 reveals the bridge state. Its gain is
+  0, because knowing the bridge state changes nothing the agent could do (an
+  out bridge cannot be crossed in any case). It is still proposed, since
+  `min_info_gain` is 0 and it costs nothing.
 - A +3 jump from position 8 is forbidden by the physics stub.
 - `value` is exact dynamic programming over the world's known probabilities.
 
@@ -183,6 +232,15 @@ each with its own success probability.
 | `test_collapse_scores_chosen_outcome_by_whole_action` | The likeliest outcome is followed with the action's expected PoS; a high spread means an early recheck. |
 | `test_low_spread_choice_is_rechecked_later` | Outcomes with equal PoS give no penalty and a late recheck. |
 | `test_recheck_revises_choice_when_outcomes_change` | When an outcome not followed turns bad, the recheck lowers the PoS and brings the next recheck forward. |
+
+`test_barrier.py`:
+
+| Test | Checks |
+|---|---|
+| `test_looks_when_gain_outweighs_cost` | At a 2% cost the agent walks around the barrier, and its plan rests on no guess. |
+| `test_guesses_square_when_looking_costs_too_much` | At a 10% cost it skips looking and guesses "square", with a 5% penalty. |
+| `test_guesses_square_when_there_is_no_way_to_look` | With no way around the barrier, it guesses "square" and tracks the guess. |
+| `test_looks_even_at_high_cost_when_shape_is_a_coin_flip` | At 50/50, looking is worth a 10% cost. |
 
 `test_pruned_search.py` has four more tests for the earlier prototype: it finds
 the goal with and without reassessment, prunes paths, and respects its budget.

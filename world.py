@@ -66,8 +66,9 @@ def make_world(inspect_available: bool = True, bridge_prior_ok: float = 0.5,
     def info_actions(state, unknown):
         x, b = state
         if unknown == "bridge" and inspect_available and b is None and 7 <= x <= 9:
-            yield "inspect", 0.5, (x, "ok"), None
-            yield "inspect", 0.5, (x, "out"), None
+            bel = belief("bridge")
+            yield "inspect", bel["ok"], (x, "ok"), None
+            yield "inspect", bel["out"], (x, "out"), None
 
     def feasible(state, action):
         return (state[0], action) not in FORBIDDEN

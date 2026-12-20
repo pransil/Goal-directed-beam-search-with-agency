@@ -94,6 +94,8 @@ class RankedSearch:
         recheck_low_spread: int = 3,
         recheck_high_spread: int = 1,
         max_value_calls: Optional[int] = None,
+        info_cost: Callable[[Any, Any], float] = lambda state, action: 0.0,
+        min_info_gain: float = 0.0,
     ):
         """
         outcomes(state)        -> (action, prob, next_state, unknown_or_None);
@@ -120,6 +122,12 @@ class RankedSearch:
         max_value_calls        -> stop once value() has been called this many
                                   times (a compute budget); run() then returns
                                   None and `best` holds the highest-PoS path
+        info_cost(state, a)    -> fraction of PoS lost by taking information
+                                  action a (time, risk); 0 by default
+        min_info_gain          -> an information action is proposed only if it
+                                  raises the path's expected PoS, after its
+                                  cost, by at least this much over the best way
+                                  to continue without it (a guess included)
         """
         self.start = start
         self.outcomes = outcomes
@@ -146,6 +154,9 @@ class RankedSearch:
         self.recheck_low_spread = recheck_low_spread
         self.recheck_high_spread = recheck_high_spread
         self.collapses: List[Collapse] = []
+        self.info_cost = info_cost
+        self.min_info_gain = min_info_gain
+        self.info_assessments: List[Tuple[Any, Any, float]] = []   # (state, action, gain)
         self.active_log: List[List[Tuple[Tuple[Any, ...], Any]]] = []
         self.dormant_log: List[List[Tuple[Tuple[Any, ...], Any]]] = []
         self.expanded: List[Tuple[Any, Any]] = []   # (state, action) actually taken
@@ -182,18 +193,35 @@ class RankedSearch:
         for action, results in random_outcomes.items():
             out.extend(self._random_children(parent, action, results))
         for u in sorted(unknowns):
-            infos = list(self.info_actions(parent.state, u))
-            if not infos:
-                guessed = self._guess_child(parent, u)
-                if guessed is not None:
-                    out.append(guessed)
-                continue
-            for action, prob, nxt, _ in infos:
+            guessed = self._guess_child(parent, u)
+            by_action: Dict[Any, List[Tuple[float, Any]]] = {}
+            for action, prob, nxt, _ in self.info_actions(parent.state, u):
                 if not self.feasible(parent.state, action):
                     self.rejected_by_physics += 1
                     continue
-                self.expanded.append((parent.state, action))
-                out.append(self._child(parent, action, prob, nxt))
+                by_action.setdefault(action, []).append((prob, nxt))
+            # Without the information, the best the path can do is its best
+            # other child, the guess included.
+            baseline = max([c.pos for c in out] + ([guessed.pos] if guessed else []),
+                           default=0.0)
+            proposed = False
+            for action, results in by_action.items():
+                cost = self.info_cost(parent.state, action)
+                looked = self._random_children(parent, action, results)
+                for c in looked:
+                    c.weight *= 1.0 - cost
+                # Expected PoS of the path if it takes the action and then
+                # follows the best plan for whatever it learns.
+                expected = (1.0 - cost) * parent.weight * parent.guess_factor * \
+                    parent.collapse_factor * sum(p * self.value(n) for p, n in results)
+                gain = expected - baseline
+                self.info_assessments.append((parent.state, action, gain))
+                if gain >= self.min_info_gain - 1e-12:
+                    proposed = True
+                    self.expanded.extend((parent.state, action) for _ in results)
+                    out.extend(looked)
+            if not proposed and guessed is not None:
+                out.append(guessed)
         return out
 
     def _child(self, parent: Path, action: Any, prob: float, nxt: Any,
@@ -339,12 +367,17 @@ class RankedSearch:
             if not store:
                 return None
             self.best = store[0]
+            # A path that reaches the goal is returned once it ranks first, so a
+            # likelier plan still being worked on is not cut short by it.
+            if self.is_goal(store[0].state):
+                return store[0]
             active, store = store[: self.top_k], store[self.top_k:]  # rest stay dormant
             self.active_log.append([(p.steps, p.state) for p in active])
             self.dormant_log.append([(p.steps, p.state) for p in store])
             for parent in active:
-                for child in self._children(parent):
-                    if self.is_goal(child.state):
-                        return child
-                    store.append(child)
-        return None
+                if self.is_goal(parent.state):
+                    store.append(parent)   # finished; wait for it to rank first
+                    continue
+                store.extend(self._children(parent))
+        goals = [p for p in store if self.is_goal(p.state)]
+        return max(goals, key=lambda p: p.pos) if goals else None
