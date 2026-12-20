@@ -199,6 +199,18 @@ def test_recheck_revises_choice_when_outcomes_change():
     assert result is not None and result.collapse_factor == pytest.approx(c.factor)
 
 
+def test_recheck_keeps_information_action_choices():
+    """A collapsed info action (inspect) is rechecked against the info
+    action's own outcomes, so its paths keep their PoS at reassessment."""
+    _, s = run(inspect_available=True, budget=60)
+    rechecked = [c for c in s.collapses if c.action == "inspect" and len(c.history) > 1]
+    assert rechecked, "some inspect choice should have been rechecked"
+    for c in rechecked:
+        # Bridge ok or out, 50/50; out is a dead end, so the whole action is
+        # worth half of the followed outcome, before and after the recheck.
+        assert c.factor == pytest.approx(0.5)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

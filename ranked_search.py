@@ -49,6 +49,7 @@ class Collapse:
     spread: float              # probability-weighted std. dev. of the outcomes' PoS
     due: int                   # reassessment count at which to recheck it
     history: List[Tuple[int, float, float]] = field(default_factory=list)  # (round, factor, spread)
+    unknown: Optional[str] = None  # set when the action is an info action revealing this unknown
 
 
 @dataclass
@@ -190,7 +191,7 @@ class RankedSearch:
             proposed = False
             for action, results in by_action.items():
                 cost = self.info_cost(parent.state, action)
-                looked = self._random_children(parent, action, results)
+                looked = self._random_children(parent, action, results, unknown=u)
                 for c in looked:
                     c.weight *= 1.0 - cost
                 # Expected PoS of the path if it takes the action and then
@@ -225,7 +226,8 @@ class RankedSearch:
                     parent.collapses, parent.collapse_factor)
 
     def _random_children(self, parent: Path, action: Any,
-                         results: List[Tuple[float, Any]]) -> List[Path]:
+                         results: List[Tuple[float, Any]],
+                         unknown: Optional[str] = None) -> List[Path]:
         """Children for an action whose outcome is random (no unknown involved).
 
         With one outcome this is an ordinary child. With several, the likeliest
@@ -243,7 +245,7 @@ class RankedSearch:
             return children   # chosen outcome has no PoS of its own; keep them all
         c = Collapse(parent.state, action, results[i][1], factor, spread,
                      self.reassessments + self._interval(spread),
-                     [(self.round, factor, spread)])
+                     [(self.round, factor, spread)], unknown)
         self.collapses.append(c)
         chosen.weight = parent.weight * sum(p for p, _ in results)
         chosen.collapses = parent.collapses + (len(self.collapses) - 1,)
@@ -269,7 +271,13 @@ class RankedSearch:
         for c in self.collapses:
             if c.due > self.reassessments:
                 continue
-            results = [(p, nxt) for a, p, nxt, u in self.outcomes(c.state)
+            if c.unknown is not None:
+                # An info action: its outcomes come from info_actions, not outcomes.
+                source = [(a, p, nxt, None) for a, p, nxt, _ in self.info_actions(c.state, c.unknown)
+                          if self.feasible(c.state, a)]
+            else:
+                source = self.outcomes(c.state)
+            results = [(p, nxt) for a, p, nxt, u in source
                        if a == c.action and u is None]
             chosen = [nxt for _, nxt in results if nxt == c.chosen]
             factor, spread = (self._expectation(results, self.value(c.chosen))
