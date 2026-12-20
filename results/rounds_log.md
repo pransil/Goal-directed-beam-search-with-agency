@@ -42,3 +42,9 @@ Rounds without improvement: 1.
 - b, selection-debiased frontier values (/root/rounds/r5_b): <= 0. Diagnostic: search sorts the estimator's errors (frontier leaves -0.61 log-odds at noise 0.8, interior ~0). In 89% of mistakes the best action's branch was expanded; its low-biased leaves stay low because r*V never picks them.
 - c, simplification (/root/rounds/r5_c): `graph` = GraphSearch, one 191-line module, same decisions as backup-select (paired 0.000 ± 0.000 on the full eval; on new worlds 2000.. -0.002 ± 0.003 at 0.8, 0 at 0.5), about 3x less CPU. Removable at no cost: ranked list, guesses/collapses/reassessment, verify/final race, goal_on_top, separate transposition pruning. Not removable: widening (-0.016), plan focus, middle widening tier (-0.0015).
 Adopted c as the reference implementation (`graph`), counted as a round without score improvement. Rounds without improvement: 2.
+
+## Round 6 (reference `graph`) — no improvement
+- a, decision-flip (value-of-information) tip selection (experiments/flip_search.py): +0.003 ± 0.001 full on worlds 0.. (sigma tuned there); held-out full on worlds 1000..: +0.002 ± 0.001, no clear change. Not adopted.
+- b, exact lower/upper bounds on root actions (experiments/bounds_search.py): same score (+0.000), 15-45% fewer value calls, ~7% less CPU. Not a score gain; worth using where calls are expensive.
+- c, rival planner families (/root/rounds/r6_c): UCT with mean backup -0.070 (worse); MaxUCT -0.000 and RTDP +0.002 (ties) with fewer calls but 3-7x CPU. The backup rule matters, the selection rule barely does.
+Rounds without improvement: 3 (rounds 4, 5, 6). Stopped.
