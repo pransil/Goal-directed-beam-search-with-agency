@@ -78,3 +78,43 @@ def test_value_call_budget_is_respected():
     srch = a.make(p.real)
     srch.run()
     assert srch.value_calls <= 50
+
+
+# ---- robot world (pymunk) ----
+from bench.robotworld import (GAP, JAMMED, SOUTH_EDGE, make_layout, make_robot_world,
+                              rollout)
+
+
+def test_square_blocks_and_circle_is_pushed_through():
+    lay = make_layout(0)
+    rng = random.Random(0)
+    a, b = SOUTH_EDGE
+    assert all(rollout(lay, a, b, GAP, "square", rng)[0] == "blocked" for _ in range(10))
+    assert sum(rollout(lay, a, b, GAP, "circle", rng)[0] == "arrived" for _ in range(10)) >= 8
+
+
+def test_jammed_crate_blocks_the_north_gap():
+    lay = make_layout(0)
+    rng = random.Random(0)
+    assert all(rollout(lay, 2, 6, JAMMED, "square", rng)[0] != "arrived" for _ in range(5))
+
+
+def test_robot_world_model_and_oracle(tmp_path):
+    w = make_robot_world(0, rollouts=30, cache_dir=str(tmp_path))
+    v0 = w.V(w.start_state)
+    assert 0.0 < v0 <= 1.0
+    assert v0 == pytest.approx(max(w.Q(w.start_state).values()), abs=1e-8)
+    for s in [w.start_state, (4, GAP, None), (2, GAP, "square")]:
+        acc = {}
+        for a, p, _, _ in w.transitions(s):
+            acc[a] = acc.get(a, 0) + p
+        assert all(v <= 1 + 1e-9 for v in acc.values())
+
+
+def test_hidden_object_is_tracked_as_a_guess_branch(tmp_path):
+    w = make_robot_world(0, rollouts=30, cache_dir=str(tmp_path))
+    a, b = SOUTH_EDGE
+    tags = {tag for act, _, _, tag in w.transitions((a, GAP, None)) if act == f"go{b}"}
+    assert tags == {("hidden", "square"), ("hidden", "circle")}
+    looks = [nxt for act, _, nxt, _ in w.transitions((a, GAP, None)) if act == "look"]
+    assert {n[2] for n in looks} == {"square", "circle"}

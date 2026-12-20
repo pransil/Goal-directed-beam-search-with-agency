@@ -27,58 +27,58 @@ from bench.estimator import NoisyValue
 from bench.gridworld import GAMMA, Grid, make_grid, real_step
 
 
-class GridProblem:
-    """Adapter giving agents the model of one grid world plus a noisy estimator."""
+class Problem:
+    """What an agent sees of one world: the model, the current real state's
+    knowledge (for beliefs) and a noisy value estimator. Also steps the real
+    world. A world provides start_state, transitions, V, Q, is_goal, pos_of,
+    belief(unknown, real_state), assume, real_step and max_steps()."""
 
-    def __init__(self, g: Grid, seed: int, **noise):
-        self.g = g
-        self.est = NoisyValue(g.V, lambda s: s[0], seed, **noise)
-        self.real = (g.start, g.blank())
-        self.est.robot = g.start
+    def __init__(self, world, seed: int, **noise):
+        self.w = world
+        self.real = world.start_state
+        self.est = NoisyValue(world.V, world.pos_of, seed, **noise)
+        self.est.robot = world.pos_of(self.real)
 
     # model
     def transitions(self, state):
-        return self.g.transitions(state)
+        return self.w.transitions(state)
 
     def is_goal(self, state):
-        return state[0] == self.g.goal
+        return self.w.is_goal(state)
 
     def estimate(self, state):
         return self.est(state)
 
     def belief(self, unknown):
-        i = int(unknown[4:])
-        known = self.real[1][i]
-        if known is not None:
-            return {known: 1.0}
-        po = self.g.prior_open[i]
-        return {True: po, False: 1 - po}
+        return self.w.belief(unknown, self.real)
 
     def assume(self, state, unknown, value):
-        i = int(unknown[4:])
-        pos, doors = state
-        return (pos, doors[:i] + (value,) + doors[i + 1:])
+        return self.w.assume(state, unknown, value)
 
     # oracle
     def V(self, state):
-        return self.g.V(state)
+        return self.w.V(state)
 
     def Q(self, state):
-        return self.g.Q(state)
+        return self.w.Q(state)
 
     # real world
     def step(self, action, rng):
-        self.real, alive = real_step(self.g, self.real, action, rng)
-        self.est.robot = self.real[0]
+        self.real, alive = self.w.real_step(self.real, action, rng)
+        self.est.robot = self.w.pos_of(self.real)
         return alive
 
 
-def run_episode(agent, g: Grid, world_seed: int, ep_seed: int, noise: Dict,
-                max_steps: int) -> Dict:
-    prob = GridProblem(g, ep_seed, **noise)
+GridProblem = Problem
+
+
+def run_episode(agent, world, world_seed: int, ep_seed: int, noise: Dict,
+                max_steps: int = None, gamma: float = GAMMA) -> Dict:
+    prob = Problem(world, ep_seed, **noise)
     agent.reset(prob)
     rng = random.Random(ep_seed)
-    v0 = g.V(prob.real)
+    max_steps = max_steps or world.max_steps()
+    v0 = world.V(prob.real)
     regrets: List[float] = []
     calls0 = prob.est.calls
     success = False
@@ -88,8 +88,8 @@ def run_episode(agent, g: Grid, world_seed: int, ep_seed: int, noise: Dict,
     for t in range(max_steps):
         s = prob.real
         a = agent.act(s)
-        q = g.Q(s)
-        regrets.append(GAMMA ** t * (max(q.values()) - q.get(a, 0.0)))
+        q = world.Q(s)
+        regrets.append(gamma ** t * (max(q.values()) - q.get(a, 0.0)))
         steps = t + 1
         alive = prob.step(a, rng)
         if not alive:
@@ -99,11 +99,12 @@ def run_episode(agent, g: Grid, world_seed: int, ep_seed: int, noise: Dict,
             break
     else:
         # ran out of steps: the remaining value is lost too
-        regrets.append(GAMMA ** max_steps * g.V(prob.real))
+        regrets.append(gamma ** max_steps * world.V(prob.real))
     n = max(1, len(regrets))
     return dict(
-        world=world_seed, success=success, disc_success=GAMMA ** steps if success else 0.0,
-        timeout=not success and alive and steps >= max_steps, exp_success=v0 - sum(regrets), v0=v0,
+        world=world_seed, success=success, disc_success=gamma ** steps if success else 0.0,
+        timeout=not success and alive and steps >= max_steps,
+        exp_success=v0 - sum(regrets), v0=v0,
         regret=sum(regrets) / n, decisions=len(regrets),
         calls=(prob.est.calls - calls0) / n, fallbacks=agent.fallbacks,
         secs=time.time() - t0,
@@ -117,14 +118,18 @@ def mean_se(xs):
 
 
 def benchmark(agents, worlds: int = 60, noise: Dict = None, grid_kw: Dict = None,
-              seed0: int = 0, verbose: bool = False) -> Dict:
+              seed0: int = 0, verbose: bool = False, make_world=None, episodes: int = 1) -> Dict:
+    """Run every agent on worlds seed0 .. seed0 + worlds - 1 (paired), with
+    `episodes` real episodes per world. make_world(seed) defaults to grids."""
     noise = noise or {}
     grid_kw = grid_kw or {}
+    make_world = make_world or (lambda seed: make_grid(seed, **grid_kw))
     rows: Dict[str, List[Dict]] = {a.name: [] for a in agents}
     for w in range(seed0, seed0 + worlds):
-        g = make_grid(w, **grid_kw)
-        for a in agents:
-            rows[a.name].append(run_episode(a, g, w, 10_000 + w, noise, max_steps=6 * g.n))
+        g = make_world(w)
+        for e in range(episodes):
+            for a in agents:
+                rows[a.name].append(run_episode(a, g, w, 10_000 + w + 100_003 * e, noise))
         if verbose and (w - seed0) % 10 == 9:
             print(f"  {w - seed0 + 1}/{worlds} worlds", flush=True)
     return summarize(rows)

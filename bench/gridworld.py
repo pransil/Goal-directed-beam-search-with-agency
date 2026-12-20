@@ -106,6 +106,36 @@ class Grid:
     def blank(self) -> Tuple[Optional[bool], ...]:
         return tuple(None for _ in self.doors)
 
+    # ---- interface used by the harness ----
+    @property
+    def start_state(self) -> State:
+        return (self.start, self.blank())
+
+    def pos_of(self, state: State) -> Pos:
+        return state[0]
+
+    def is_goal(self, state: State) -> bool:
+        return state[0] == self.goal
+
+    def max_steps(self) -> int:
+        return 6 * self.n
+
+    def belief(self, unknown: str, real: State):
+        i = int(unknown[4:])
+        known = real[1][i]
+        if known is not None:
+            return {known: 1.0}
+        po = self.prior_open[i]
+        return {True: po, False: 1 - po}
+
+    def assume(self, state: State, unknown: str, value) -> State:
+        i = int(unknown[4:])
+        pos, doors = state
+        return (pos, doors[:i] + (value,) + doors[i + 1:])
+
+    def real_step(self, state: State, action: str, rng: random.Random):
+        return real_step(self, state, action, rng)
+
     # ---- oracle ----
     def V(self, state: State) -> float:
         if not self._v:
