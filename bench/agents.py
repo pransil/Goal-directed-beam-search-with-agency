@@ -100,4 +100,30 @@ def standard_agents(calls: int = 150):
         Search("beam", calls, top_k=3, store_max=3, reassess_every=10 ** 9),
         Search("ranked", calls, top_k=3, store_max=40, reassess_every=10 ** 9),
         Search("ranked+reassess", calls, top_k=3, store_max=40, reassess_every=3),
+        CountedSearch("counted", calls, verify_n=1, final_reserve=0, goal_on_top=True,
+                      top_k=3, store_max=40, reassess_every=10 ** 9),
     ]
+
+
+class CountedSearch(Search):
+    """Search with a sample-counting estimate cache (counted_search.py).
+    keep_cache: remember estimates across decisions within an episode."""
+
+    def __init__(self, name: str, calls: int = 150, keep_cache: bool = False, **search_kw):
+        super().__init__(name, calls, **search_kw)
+        self.keep_cache = keep_cache
+
+    def reset(self, problem) -> None:
+        super().reset(problem)
+        self.cache = {}
+
+    def make(self, state):
+        from counted_search import CountedRankedSearch
+        p = self.p
+        kw = dict(budget=10 ** 6, max_value_calls=self.calls)
+        kw.update(self.kw)
+        return CountedRankedSearch(
+            start=state, outcomes=p.transitions, info_actions=lambda s, u: (),
+            is_goal=p.is_goal, value=p.estimate, feasible=lambda s, a: True,
+            belief=p.belief, assume=p.assume,
+            cache=self.cache if self.keep_cache else {}, **kw)
