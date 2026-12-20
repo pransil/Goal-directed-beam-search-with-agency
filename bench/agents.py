@@ -104,6 +104,9 @@ def standard_agents(calls: int = 150):
                       top_k=3, store_max=40, reassess_every=10 ** 9),
         BackupCountedSearch("counted+backup", calls, verify_n=1, final_reserve=0,
                             goal_on_top=True, top_k=3, store_max=40, reassess_every=10 ** 9),
+        SelectBackupAgent("backup-select", calls, top_k=1, widen="all", verify_n=1,
+                          final_reserve=0, goal_on_top=True, store_max=40,
+                          reassess_every=10 ** 9),
     ]
 
 
@@ -156,3 +159,24 @@ class BackupCountedSearch(CountedSearch):
         if a is None:
             return self._fallback(state)
         return a
+
+
+class SelectBackupAgent(BackupCountedSearch):
+    """`counted+backup`, but the budget is spent AO*-style: expand the open tips
+    of the current best (backed-up) plan, by reach probability x value
+    (select_search.py)."""
+
+    def __init__(self, name: str, calls: int = 150, explore: float = 0.0,
+                 tip_score: str = "rv", widen: bool = True, **search_kw):
+        super().__init__(name, calls, **search_kw)
+        self.sel = dict(explore=explore, tip_score=tip_score, widen=widen)
+
+    def make(self, state):
+        from select_search import SelectBackupSearch as S
+        p = self.p
+        kw = dict(budget=10 ** 6, max_value_calls=self.calls)
+        kw.update(self.kw)
+        return S(start=state, outcomes=p.transitions, info_actions=lambda s, u: (),
+                 is_goal=p.is_goal, value=p.estimate, feasible=lambda s, a: True,
+                 belief=p.belief, assume=p.assume, mix=self.mix,
+                 cache=self.cache if self.keep_cache else {}, **self.sel, **kw)
