@@ -1,0 +1,103 @@
+"""Decision makers for closed-loop benchmark episodes.
+
+Each agent is called once per real step with the real (known) state and returns
+an action. Search agents plan from scratch with a budget of value-estimate calls
+and take the first real action of the best path they found.
+"""
+from __future__ import annotations
+
+import random
+from typing import Any, Callable, Dict, Optional
+
+from ranked_search import RankedSearch
+
+
+def first_action(path) -> Optional[Any]:
+    if path is None:
+        return None
+    for step in path.steps:
+        if isinstance(step, tuple) and step and step[0] == "assume":
+            continue
+        return step
+    return None
+
+
+class Agent:
+    name = "agent"
+    fallbacks = 0
+
+    def reset(self, problem) -> None:
+        self.p = problem
+        self.fallbacks = 0
+
+    def act(self, state) -> Any:  # pragma: no cover
+        raise NotImplementedError
+
+    def _fallback(self, state) -> Any:
+        self.fallbacks += 1
+        actions = sorted({a for a, *_ in self.p.transitions(state)}, key=str)
+        return random.Random(hash(str(state))).choice(actions)
+
+
+class Oracle(Agent):
+    name = "oracle"
+
+    def act(self, state):
+        q = self.p.Q(state)
+        return max(sorted(q, key=str), key=q.get)
+
+
+class Greedy(Agent):
+    """One-step lookahead on the estimate: argmax_a sum_p p * est(next)."""
+    name = "greedy"
+
+    def act(self, state):
+        acc: Dict[Any, float] = {}
+        for a, p, nxt, _ in self.p.transitions(state):
+            acc[a] = acc.get(a, 0.0) + p * self.p.estimate(nxt)
+        if not acc:
+            return self._fallback(state)
+        return max(sorted(acc, key=str), key=acc.get)
+
+
+class Search(Agent):
+    """RankedSearch with a value-call budget per decision."""
+
+    def __init__(self, name: str, calls: int = 150, **search_kw):
+        self.name = name
+        self.calls = calls
+        self.kw = search_kw
+
+    def make(self, state) -> RankedSearch:
+        p = self.p
+        kw = dict(budget=10 ** 6, max_value_calls=self.calls)
+        kw.update(self.kw)
+        return RankedSearch(
+            start=state,
+            outcomes=p.transitions,
+            info_actions=lambda s, u: (),
+            is_goal=p.is_goal,
+            value=p.estimate,
+            feasible=lambda s, a: True,
+            belief=p.belief,
+            assume=p.assume,
+            **kw,
+        )
+
+    def act(self, state):
+        s = self.make(state)
+        result = s.run()
+        a = first_action(result) or first_action(s.best)
+        if a is None:
+            return self._fallback(state)
+        return a
+
+
+def standard_agents(calls: int = 150):
+    return [
+        Oracle(),
+        Greedy(),
+        Search("beam", calls, top_k=3, store_max=3, reassess_every=10 ** 9),
+        Search("ranked", calls, top_k=3, store_max=40, reassess_every=10 ** 9),
+        Search("ranked+reassess", calls, top_k=3, store_max=40, reassess_every=3),
+    ]

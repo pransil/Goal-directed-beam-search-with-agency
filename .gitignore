@@ -1,23 +1,21 @@
-# Python
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.coverage
-htmlcov/
-*.egg-info/
-build/
-dist/
-
-# Virtual environments
-.venv/
-venv/
-
-# Secrets and local settings
-.env
-.env.*
-.claude/settings.local.json
 
 # Editors and macOS
+# Python
+# Secrets and local settings
+# Virtual environments
+*.egg-info/
+*.py[cod]
 .DS_Store
+.claude/settings.local.json
+.coverage
+.env
+.env.*
 .idea/
+.pytest_cache/
+.venv/
 .vscode/
+__pycache__/
+build/
+dist/
+htmlcov/
+venv/
