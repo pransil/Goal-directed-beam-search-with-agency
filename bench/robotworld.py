@@ -78,6 +78,10 @@ class Layout:
     crate_friction: float
     heading_sigma: float
     p_square: float
+    # Sensor errors (defaults reproduce the original benchmark exactly):
+    pose_sigma: float = 0.12     # localisation error at the start of a move (m)
+    odo_sigma: float = 0.0       # odometry scale error per move: travels (1 + e) x the planned distance
+    look_fail: float = 0.0       # chance that `look` fails to identify the hidden object
 
 
 def make_layout(seed: int) -> Layout:
@@ -156,13 +160,18 @@ def rollout(lay: Layout, frm: int, to: int, crate: int, hidden: str, rng: random
     s, crate_body = build_space(lay, crate, hidden)
     robot = pymunk.Body(5.0, pymunk.moment_for_circle(5.0, 0, 0.3))
     x, y = NODES[frm]
-    robot.position = (x + rng.gauss(0.0, 0.12), y + rng.gauss(0.0, 0.12))   # pose uncertainty
+    robot.position = (x + rng.gauss(0.0, lay.pose_sigma), y + rng.gauss(0.0, lay.pose_sigma))   # pose uncertainty
     if crate_body is not None and crate == GAP:
         crate_body.angle = rng.gauss(0.0, 0.25)
     rs = pymunk.Circle(robot, 0.3)
     rs.friction = 0.5
     s.add(robot, rs)
     target = pymunk.Vec2d(*NODES[to])
+    if lay.odo_sigma > 0:
+        # odometry misreads distance: the robot stops where it believes the node
+        # is, (1 + e) times the true distance along the leg
+        start = pymunk.Vec2d(*NODES[frm])
+        target = start + (target - start) * (1.0 + rng.gauss(0.0, lay.odo_sigma))
     bias = rng.gauss(0.0, lay.heading_sigma)
     dist = (target - robot.position).length
     steps = int((dist / SPEED + 3.0) / DT)
@@ -249,8 +258,11 @@ class RobotWorld:
             for res, crate2, p in self._outcomes(node, to, crate, hidden):
                 yield a, GAMMA * p, (res, crate2, hidden), None
         if self.can_look(state):
-            yield LOOK, GAMMA * self.lay.p_square, (node, crate, "square"), None
-            yield LOOK, GAMMA * (1 - self.lay.p_square), (node, crate, "circle"), None
+            f = self.lay.look_fail
+            if f > 0:
+                yield LOOK, GAMMA * f, state, None          # look fails: nothing learnt
+            yield LOOK, GAMMA * (1 - f) * self.lay.p_square, (node, crate, "square"), None
+            yield LOOK, GAMMA * (1 - f) * (1 - self.lay.p_square), (node, crate, "circle"), None
 
     def _outcomes(self, node, to, crate, hidden):
         dist = self._dist(node, to, crate, hidden or "square")
@@ -308,6 +320,8 @@ class RobotWorld:
     def real_step(self, state: State, action: str, rng: random.Random):
         node, crate, hidden = state
         if action == LOOK:
+            if self.lay.look_fail > 0 and rng.random() < self.lay.look_fail:
+                return state, True
             return (node, crate, self.truth), True
         to = int(action[2:])
         outcome, crate2 = rollout(self.lay, node, to, crate, self.truth, rng)
