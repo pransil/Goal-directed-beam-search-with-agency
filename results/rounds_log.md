@@ -30,3 +30,15 @@ Untried: memo (c) on top of backup; backup used during selection, not only for t
 - c, carried memo of backed-up root values (/root/rounds/r3_c): no gain; raw backed-up max is optimistic and increases dithering; any carried value must be pessimistic.
 Chosen: a. New reference `backup-select` (SelectBackupAgent in bench/agents.py).
 Headroom note: oracle scores 0.469 on worlds 0.., backup-select 0.461. Remaining regret at high noise is mostly deaths (risky moves misjudged), not dithering.
+
+## Round 4 (reference `backup-select`) — no improvement
+- a, pessimistic (LCB) frontier values (/root/rounds/r4_a): about 0 (+0.001 ± 0.001 at best). Diagnostic: the chosen action is not overestimated; the oracle's best action is underestimated (-0.072). Pessimism helps a little at high noise, hurts at low noise.
+- b, decision-focused re-estimation of the leaves the top-2 choice hinges on (/root/rounds/r4_b): all variants <= 0. Diagnostic: with exact leaves on the same explored graph regret is 0; with bias only (infinite resampling) it is no better. The residual is per-state bias, not noise, so resampling can't help.
+- c, softmax backup (/root/rounds/r4_c): nets ~0 (helps at 0.8, hurts at 0.3/0.5). Sticky plan: ~0, dithering already solved. Budget sensitivity: 400 calls instead of 150 gives +0.020 ± 0.004 on grid-0.8, so what each call buys (expansion) still matters.
+Rounds without improvement: 1.
+
+## Round 5 (reference `backup-select`) — no score improvement
+- a, lazy bounded expansion (/root/rounds/r5_a): +0.000 ± 0.001 quick. Expansion is already cheap (~1.27 new calls per expansion); budget binds in only ~half of decisions; 43% of widen-all expansions happen after the root choice is provably decided (exact LB/UB).
+- b, selection-debiased frontier values (/root/rounds/r5_b): <= 0. Diagnostic: search sorts the estimator's errors (frontier leaves -0.61 log-odds at noise 0.8, interior ~0). In 89% of mistakes the best action's branch was expanded; its low-biased leaves stay low because r*V never picks them.
+- c, simplification (/root/rounds/r5_c): `graph` = GraphSearch, one 191-line module, same decisions as backup-select (paired 0.000 ± 0.000 on the full eval; on new worlds 2000.. -0.002 ± 0.003 at 0.8, 0 at 0.5), about 3x less CPU. Removable at no cost: ranked list, guesses/collapses/reassessment, verify/final race, goal_on_top, separate transposition pruning. Not removable: widening (-0.016), plan focus, middle widening tier (-0.0015).
+Adopted c as the reference implementation (`graph`), counted as a round without score improvement. Rounds without improvement: 2.
