@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beam search explainer</title>
+<meta name="claude:search" content="An explainer for a goal-directed beam search prototype. It steps through a real traced run round by round, showing which candidate paths are active, dormant or dropped and why, then shows the toy worlds, the test suite, how the benchmark error came down over six improvement rounds, and a sensitivity analysis of which physical errors in the robot's evaluator cost it most. Black and white monograph style with one yellow accent, like an annotated algorithm visualizer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#ecebe6);--plane:light-dark(#d8d8d4,#2c2c2a);--soft:light-dark(#efefec,#232321);--mute:light-dark(#6b6b66,#a3a39c);--acc:#ffe600;--on-acc:#111}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,-apple-system,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--soft)}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;font-weight:700;margin:0 0 10px;letter-spacing:-.01em}
+h2{font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-weight:700;margin:0 0 12px}
+h3{font-size:19px;line-height:1.25;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:17px;color:var(--mute);max-width:62ch}
+a{color:inherit}
+.nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin:14px 0 0;font-weight:500}
+.nav a{text-decoration:none;border-bottom:2px solid var(--plane);padding:4px 0}
+.nav a:hover{border-color:var(--ink)}
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px;align-items:start;margin-top:18px}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+button{font:inherit;font-weight:500;min-height:44px;padding:0 14px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input[type=range]{flex:1 1 140px;height:44px;accent-color:var(--ink)}
+.rnd{font-weight:700;font-size:17px;min-width:5.5em}
+.scen{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.scen button{flex:1 1 220px;text-align:left;padding:8px 12px;line-height:1.3}
+#tree{width:100%;display:block}
+.cap{background:var(--acc);color:var(--on-acc);padding:12px 14px;border-radius:6px;margin:10px 0 0;min-height:5.2em}
+.cap b{display:block;margin-bottom:2px}
+.key{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--mute);margin-top:8px}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;border:1.5px solid var(--ink)}
+/* ranked list */
+.list{border-top:2px solid var(--ink)}
+.row{display:grid;grid-template-columns:2em minmax(0,1fr) 4.2em;gap:2px 8px;padding:8px 0;border-bottom:1px solid var(--plane);align-items:center}
+.row.on{background:linear-gradient(90deg,color-mix(in srgb,var(--acc) 35%,transparent),transparent 70%)}
+.rk{font-weight:700;color:var(--mute);text-align:right}
+.pt{font-weight:500;overflow-wrap:anywhere}
+.pv{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.bar{grid-column:2/4;height:7px;background:var(--plane);border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ink)}
+.row.on .bar i{background:var(--ink)}
+.why{grid-column:2/4;font-size:13.5px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 8px}
+.tag{font-size:13px;padding:1px 7px;border-radius:10px;border:1px solid var(--mute);color:var(--ink)}
+.tag.a{background:var(--acc);border-color:var(--acc);color:var(--on-acc);font-weight:700}
+.more{font-size:14px;color:var(--mute);padding:8px 0}
+.lh{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.lh h3{margin:0}
+.small{font-size:14px;color:var(--mute)}
+/* worlds */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px;margin-top:18px}
+.card{background:var(--bg);border:1.5px solid var(--plane);border-radius:8px;padding:16px}
+.alt .card{border-color:transparent}
+.card svg{width:100%;height:auto;display:block;margin:8px 0 10px}
+.card ul{margin:0;padding-left:18px}
+.card li{margin:0 0 4px}
+.odds{margin:8px 0}
+.odd{display:grid;grid-template-columns:3em minmax(0,1fr) 7.5em;gap:8px;align-items:center;font-size:14.5px;margin:4px 0}
+.odd .t{height:10px;background:var(--plane);border-radius:5px;overflow:hidden}
+.odd .t i{display:block;height:100%;background:var(--ink)}
+/* tests */
+.tests{margin-top:16px}
+.tg{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:4px 18px;padding:12px 0;border-bottom:1px solid var(--plane)}
+@media(max-width:640px){.tg{grid-template-columns:minmax(0,1fr)}}
+.tg h3{margin:0;font-size:17px}
+.tg .n{font-size:28px;font-weight:700;line-height:1}
+.big{display:flex;flex-wrap:wrap;gap:18px 40px;margin:16px 0 6px}
+.big div{font-size:14px;color:var(--mute)}
+.big b{display:block;font-size:clamp(32px,5vw,46px);line-height:1;color:var(--ink)}
+/* errors */
+.bench{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:20px;margin-top:16px}
+.bh{font-weight:700;margin-bottom:6px}
+.gb{display:grid;grid-template-columns:7.8em minmax(0,1fr) 3.4em;gap:8px;align-items:center;font-size:14px;margin:5px 0}
+.gb .t{height:16px;background:var(--plane);border-radius:3px;overflow:hidden}
+.gb .t i{display:block;height:100%;background:var(--ink)}
+.gb.win .t i{background:var(--acc);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.gb .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.steps{margin-top:22px;display:grid;gap:0}
+.st{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:4px 18px;padding:14px 0;border-top:1px solid var(--plane)}
+@media(max-width:640px){.st{grid-template-columns:minmax(0,1fr)}}
+.st .g{font-size:26px;font-weight:700;line-height:1}
+.st .g small{display:block;font-size:13px;font-weight:500;color:var(--mute);margin-top:4px}
+.lessons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px 28px;margin-top:12px}
+.lessons div{border-top:2px solid var(--ink);padding-top:8px}
+footer{font-size:14px;color:var(--mute)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<section class="band">
+<div class="wrap">
+<h1>How the beam search decides, round by round</h1>
+<p class="lede">A real run of <code>RankedSearch</code> on the number-line toy world, traced every round. Yellow paths are the ones being expanded (the beam of 3). Tap through the rounds to see paths enter, sit dormant, return and drop, and why.</p>
+<nav class="nav" aria-label="Sections"><a href="#beam">Beam run</a><a href="#worlds">Toy worlds</a><a href="#tests">Tests</a><a href="#errors">Where errors came down</a><a href="#real-errors">Physical errors</a><a href="#lessons">Lessons</a></nav>
+
+<div class="hero" id="beam">
+<div>
+<div class="scen" role="group" aria-label="Scenario">
+<button id="sA" aria-pressed="true">Bridge unknown (50/50), +1 step degrades at round 10</button>
+<button id="sC" aria-pressed="false">Bridge likely ok (90%) but turns out to be out at round 6</button>
+</div>
+<div class="ctl">
+<button id="prev" aria-label="Previous round">Back</button>
+<button id="play">Play</button>
+<button id="next" aria-label="Next round">Next</button>
+<input type="range" id="slider" min="0" max="16" value="0" aria-label="Round">
+<span class="rnd" id="rl">Round 0</span>
+</div>
+<svg id="tree" role="img" aria-label="Search tree: x is position on the number line, rows are planning rounds"></svg>
+<div class="key">
+<span><i class="dot" style="background:var(--acc)"></i>active (expanded this round)</span>
+<span><i class="dot"></i>dormant, on the list</span>
+<span><i class="dot" style="background:var(--ink);width:7px;height:7px"></i>expanded earlier</span>
+<span>✕ dropped</span>
+<span><i style="display:inline-block;width:14px;height:10px;background:var(--plane)"></i>reassessment round</span>
+</div>
+<div class="cap" id="cap" aria-live="polite"></div>
+</div>
+<div>
+<div class="lh"><h3 id="lt">The ranked list</h3><span class="small" id="ln"></span></div>
+<p class="small" style="margin:4px 0 8px">PoS = weight (probability of the steps so far) × value (estimated chance of success from where the path stands) × any guess or outcome factor. Bars are on one scale for every round.</p>
+<div class="list" id="list"></div>
+<div class="more" id="more"></div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="worlds">
+<div class="wrap">
+<h2>The toy worlds</h2>
+<p>Two small hand-built worlds test the search logic itself. Two benchmark worlds (random grids and a physics robot) were built overnight to score whole agents in a closed loop: plan, take one real step, observe, plan again, with 150 value-estimate calls per decision.</p>
+<div class="cards">
+
+<div class="card">
+<h3>Number line with a bridge</h3>
+<p class="small" style="margin:0"><code>world.py</code> · used by the ranked-search tests and the run above</p>
+<svg id="wNum" viewBox="0 0 340 92" aria-label="Number line from 0 to 20 with a bridge at 10"></svg>
+<div class="odds" id="odds"></div>
+<ul>
+<li>Walk from 0 to 20. A bridge at 10 is in an unknown state (50/50 by default). Crossing while unknown is a chance branch; crossing a bridge that is out is impossible.</li>
+<li>Inspect, from 7 to 9, reveals the bridge.</li>
+<li>Physics stub: a +3 jump from 8 is forbidden.</li>
+<li>Value is the exact best-plan probability from a state, so the only error is staleness after a change.</li>
+</ul>
+</div>
+
+<div class="card">
+<h3>Item behind a barrier</h3>
+<p class="small" style="margin:0"><code>barrier.py</code> · tests when to look and when to guess</p>
+<svg id="wBar" viewBox="0 0 340 130" aria-label="Robot in front of a barrier, hidden item behind it, dashed route around"></svg>
+<ul>
+<li>Pick up and deliver an item whose shape is hidden: square 95% by default, else circle.</li>
+<li>The matching grip works 90% of the time, the wrong one never.</li>
+<li>Walking around to look costs a share of PoS. The search looks only if what it learns is worth more than that; otherwise it guesses "square" and carries a 5% penalty.</li>
+</ul>
+</div>
+
+<div class="card">
+<h3>Random grid with doors</h3>
+<p class="small" style="margin:0"><code>bench/gridworld.py</code> · benchmark world, seed 0 shown</p>
+<svg id="wGrid" viewBox="0 0 320 320" aria-label="8 by 8 grid world"></svg>
+<ul>
+<li>8×8. Each shaded cell can kill the robot (darker is riskier). A wall line has one open but risky gap and two doors of unknown state (here 32% and 31% likely open).</li>
+<li><code>look</code> reveals doors within 3 cells. An exact belief-MDP oracle gives the best possible score (0.42 from this start).</li>
+<li>Success is discounted 0.97 per step, so wandering costs score.</li>
+</ul>
+</div>
+
+<div class="card">
+<h3>pymunk robot room</h3>
+<p class="small" style="margin:0"><code>bench/robotworld.py</code> · benchmark world, seed 0 shown</p>
+<svg id="wRob" viewBox="0 0 360 250" aria-label="12 by 8 metre room with two gaps"></svg>
+<ul>
+<li>12 × 8 m, wall at 6 m with two gaps. North: a crate the robot pushes through, which can jam. South: a hidden heavy square (blocks, here 89% likely) or light circle (pushed aside).</li>
+<li>Pits beside some routes; a force-limited drive with heading noise. Every move is a physics rollout.</li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="tests">
+<div class="wrap">
+<h2>The tests: 251 pass</h2>
+<p>I ran the whole suite on the PR 2 branch (commit 3453931, with the inspect fix) in this session: 251 passed in 19.7 seconds. The tests check behaviour and invariants. Scores come from the benchmark, not from tests.</p>
+<div class="big"><div><b>251</b>passed, 0 failed</div><div><b>10</b>test files</div><div><b>19.7 s</b>for the full run</div></div>
+<div class="tests" id="tl"></div>
+</div>
+</section>
+
+<section class="band alt" id="errors">
+<div class="wrap">
+<h2>Where the error came down</h2>
+<p>Error here is the gap to optimal: the oracle's score minus the agent's, in expected discounted success, on held-out worlds (seeds 1000 and up, never used for tuning). Each change was kept only if its paired gain beat 2 standard errors with no benchmark worse. Below each gap chart is the plain probability of reaching the goal. Noise is added only to the agents' value estimates; the worlds are the same at every noise level, and the oracle uses exact values, so its score is the same for all three grid benchmarks.</p>
+<div class="bench" id="bench"></div>
+<p class="small" style="margin-top:10px">Scores for each round come from the overnight results tables (<code>results/round*_heldout.md</code>). The held-out oracle scores (0.378 on the grids, <span id="robOr"></span> in the robot room) I computed in this session with the same harness.</p>
+<p class="small">Probability of reaching the goal: "best possible" is the exact chance of reaching the goal if every decision is the best one given what the robot knows at the time (the oracle's values with no per-step discount), averaged over the held-out worlds. It is the value of the best plan, which reacts to what the robot learns (a door found closed means another route), not of one fixed path. The agents' figures are the share of real episodes that reached the goal, from the same results tables; with 150 grid episodes (120 in the robot room) each is uncertain by about ±0.04, which is why the final agents can land slightly above the best possible. They also aim at the discounted score, so they will accept a slightly riskier route if it is much shorter.</p>
+<div class="steps" id="steps"></div>
+</div>
+</section>
+
+<section class="band" id="real-errors">
+<div class="wrap">
+<h2>Which physical errors cost the robot most</h2>
+<p>Each evaluator judges situations with one physical property of the robot room misjudged, its physics rebuilt from rollouts, the way a real robot's learned model would be off. The real robot has sensor errors of its own (heading drift, 6% odometry error, 12 cm localisation error, looks that fail 15% of the time). The search and the real room stay exact; only the evaluator's belief changes, from 2.7× too small to 2.7× too large. The curves show the loss in expected discounted success against a correct evaluator (0.755), with 6 value calls per decision in black and 10 in grey; the figure beside each title is the worst loss at 6 calls. 40 held-out worlds × 3 episodes, paired.</p>
+<style>.sens{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:18px 24px;margin-top:16px}.sp svg{width:100%;height:auto;display:block;margin-top:6px}.sp .v{font-weight:700;font-size:20px}.sp h3{font-size:17px}</style>
+<div class="sens" id="sens"></div>
+<script>{const P=[['Heading drift',0.186,'Gyro or compass drift, unequal wheel diameters, uneven floor, one-sided wheel slip','believed drift ÷ real',0,[0.186,0.140,0.067,0,0.001,0.006,0.010],[0.065,0.030,0.001,0,0.001,0.002,0.004]],['Pit positions on the map',0.132,'Depth sensing of drop-off edges (dark or shiny floors), mapping drift, out-of-date map','metres off',1,[0,0.007,0.038,0.120,0.132],[0,0.003,0.009,0.036,0.085]],['Is the hidden object the blocking box?',0.053,'Object recognition behind occlusion, lighting, memory of the room','believed odds ÷ real',0,[0.053,0.036,0.019,0,0,0,0.002],[0.020,0.020,0.007,0,0,0,0.002]],['Localisation',0.020,'SLAM or map-matching drift: where the robot thinks each move starts','believed error ÷ real',0,[0.020,0.017,0.001,0,0.001,0.002,0.005],[0.001,0.001,0,0,0,0.001,0.004]],['Crate weight and floor friction',0.017,'Weight guessed from appearance; carpet against tile, dust','believed ÷ real',0,[0.001,0.017,0.016,0,0,0,0],[0,0,0,0,0,0,0]],['Odometry (distance travelled)',0.001,'Wheel slip, encoder scale error, tyre wear','believed error ÷ real',0,[0,0.001,0,0,0.001,0,0],[0,0.001,0,0,0,0,0]],['Vision fails when looking',0.000,'Occlusion, lighting, an unsure classifier','believed failure odds ÷ real',0,[0,0,0,0,0,0,0],[0,0,0,0,0,0,0]]];
+const W=300,H=150,L=34,B=30,T=10,R=10,ym=0.2;
+const svg=(p)=>{const pit=p[4],xs=pit?[0,0.1,0.25,0.5,0.8]:[-1,-0.5,-0.25,0,0.25,0.5,1],x0=pit?0:-1,x1=pit?0.8:1;const X=x=>L+(W-L-R)*(x-x0)/(x1-x0),Y=y=>T+(H-T-B)*(1-Math.min(y,ym)/ym);let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${p[0]}: loss against error size">`;for(const g of [0,0.1,0.2])s+=`<line x1="${L}" x2="${W-R}" y1="${Y(g)}" y2="${Y(g)}" stroke="var(--plane)"/><text x="${L-5}" y="${Y(g)+4}" font-size="11" text-anchor="end" fill="var(--mute)">${g.toFixed(1)}</text>`;const tk=pit?[[0,'0'],[0.25,'0.25'],[0.5,'0.5'],[0.8,'0.8']]:[[-1,'÷2.7'],[-0.5,'÷1.6'],[0,'right'],[0.5,'×1.6'],[1,'×2.7']];if(!pit)s+=`<line x1="${X(0)}" x2="${X(0)}" y1="${T}" y2="${H-B}" stroke="var(--mute)" stroke-dasharray="2 3"/>`;for(const [x,l] of tk)s+=`<text x="${X(x)}" y="${H-B+15}" font-size="11" text-anchor="middle" fill="var(--mute)">${l}</text>`;for(const [ys,c,w,r] of [[p[6],'var(--mute)',1.6,2.2],[p[5],'var(--ink)',2.4,3]]){s+=`<polyline fill="none" stroke="${c}" stroke-width="${w}" points="${xs.map((x,i)=>X(x)+','+Y(ys[i])).join(' ')}"/>`;xs.forEach((x,i)=>s+=`<circle cx="${X(x)}" cy="${Y(ys[i])}" r="${r}" fill="${c}"/>`);}return s+'</svg>';};
+document.getElementById('sens').innerHTML=P.map(p=>`<div class="sp"><div class="lh"><h3>${p[0]}</h3><span class="v">${p[1].toFixed(3)}</span></div><p class="small" style="margin:0">${p[2]}</p>${svg(p)}<p class="small" style="margin:0;text-align:center">${p[3]}</p></div>`).join('');}</script>
+<div class="lessons" style="margin-top:24px">
+<div><h3>Fix first: underestimated heading drift</h3><p>The steepest curve. Believing the robot drives only 1.3× straighter than it does already costs 0.067; 2.7× costs 0.186. Overestimating the drift is almost free. The fix is calibrating the gyro and wheels on the floor the robot actually uses, and re-checking as tyres wear.</p></div>
+<div><h3>Then: where the drop-offs are</h3><p>A 0.5 m map error costs 0.120, and it costs the most with 20 calls (0.022 at 0.8 m, against 0.010 for heading): a deeper search cannot plan around a hazard it has placed wrong. Fix with better edge detection and map upkeep.</p></div>
+<div><h3>Then: recognising the blocking box</h3><p>Thinking the box is less likely to block than it is costs up to 0.053; thinking it more likely costs almost nothing. Underestimated localisation error costs about 0.02; crate physics under 0.02.</p></div>
+<div><h3>Not worth fixing here</h3><p>Odometry: hazards sit beside the routes, not past their ends, so distance errors barely change the evaluator's values (about as much as re-learning the room from fresh rollouts) and cost 0.001 at most. Failed looks: looking is never the best move in this room, because trying the gap reveals the object just as fast, so the evaluator never relies on it. Both would matter in a room laid out differently.</p></div>
+</div>
+<p class="small" style="margin-top:16px">The pattern across every error: underestimating a risk (the optimistic side) costs, overestimating it costs little, even where the overestimate changes the evaluator's values more (heading and localisation). These results are for this one room and a tight budget of value calls; the ranking is the useful part, not the exact numbers. An earlier sweep also tested non-physical evaluator flaws: overconfident or optimistic values were the costliest of all (0.556 and 0.452), usually a symptom of training in simulation. Code and tables: <a href="https://github.com/pransil/Goal-directed-beam-search-with-agency/pull/3">PR 3</a> (<code>bench/sensitivity.py</code>, <code>results/sensitivity.md</code>).</p>
+</div>
+</section>
+<template id="old-errors">
+<style>.er{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) 3.4em;gap:2px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--plane)}.er b{display:block}.er .t{height:16px;background:var(--plane);border-radius:3px;overflow:hidden}.er .t i{display:block;height:100%;background:var(--ink)}.er .v{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}.er2{grid-column:2/4}@media(max-width:640px){.er{grid-template-columns:minmax(0,1fr) 3.4em}.er>div:first-child{grid-column:1/3}.er2{grid-column:1/3}}</style>
+<div style="margin-top:14px"><div class="er"><div><b>Overconfident values</b><span class="small">log-odds ×2: 0.8 read as 0.94</span></div><div class="t"><i style="width:100.0%"></i></div><span class="v">0.556</span><span class="small er2">10 calls 0.204 · 20 calls 0.005</span></div><div class="er"><div><b>Optimistic values</b><span class="small">+1 log-odds: 0.5 read as 0.73</span></div><div class="t"><i style="width:81.3%"></i></div><span class="v">0.452</span><span class="small er2">10 calls 0.223 · 20 calls 0.012</span></div><div class="er"><div><b>Hidden object judged passable</b><span class="small">89% square believed 52%; at 89%→75%: 0.078</span></div><div class="t"><i style="width:39.6%"></i></div><span class="v">0.220</span><span class="small er2">10 calls 0.057 · 20 calls 0.000</span></div><div class="er"><div><b>Too few practice runs</b><span class="small">5 rollouts per situation instead of 150; 15 rollouts: 0.095</span></div><div class="t"><i style="width:33.6%"></i></div><span class="v">0.187</span><span class="small er2">10 calls 0.072 · 20 calls 0.010</span></div><div class="er"><div><b>Overconfident driving</b><span class="small">believes heading noise is 2.7× smaller; 1.6× smaller: 0.149</span></div><div class="t"><i style="width:33.5%"></i></div><span class="v">0.186</span><span class="small er2">10 calls 0.053 · 20 calls 0.003</span></div><div class="er"><div><b>Pits misplaced on the map</b><span class="small">0.8 m off (pits are 0.7 m wide); 0.25 m off: 0.074</span></div><div class="t"><i style="width:31.7%"></i></div><span class="v">0.176</span><span class="small er2">10 calls 0.046 · 20 calls 0.029</span></div><div class="er"><div><b>Crate mass and friction off</b><span class="small">worst tried: 1.6× lighter and slicker</span></div><div class="t"><i style="width:5.6%"></i></div><span class="v">0.031</span><span class="small er2">10 calls 0.001 · 20 calls 0.001</span></div></div>
+<div class="lessons" style="margin-top:22px">
+<div><h3>Optimistic errors do the damage</h3><p>Every error hurt in its optimistic direction: thinking the gap is clear, the drive is straight, values are higher or surer than they are. The pessimistic direction of every error cost 0.013 or less.</p></div>
+<div><h3>The robot dithers rather than crashes</h3><p>At 6 calls most failures were timeouts: the robot went back and forth between two nodes until the 30-step limit (optimistic values: 68 of 120 episodes timed out, against 0 for the exact evaluator). Falls into pits barely changed.</p></div>
+<div><h3>Search hides errors when it can reach the outcome</h3><p>With 20 calls the search reaches most of this small room (about 50 situations) and almost every error stops mattering. Only the pit-map error still costs clearly (0.029). In a bigger world the budget binds and the 6-call picture applies.</p></div>
+<div><h3>Where to spend effort</h3><p>First calibration: never let the evaluator be overconfident or optimistic. Then the risks that close off a route: whether the hidden object blocks, how straight the robot really drives, where the pits are. Then enough practice runs (40 per situation cost almost nothing at 10 calls, 0.046 at 6). Crate physics barely matters here.</p></div>
+</div>
+<p class="small" style="margin-top:16px">How bad each error is depends on the levels I chose, so compare rankings, not exact numbers across rows. A control evaluator, the true room re-learnt from different rollouts, cost nothing. Code and full tables: <a href="https://github.com/pransil/Goal-directed-beam-search-with-agency/pull/3">PR 3</a> (<code>bench/real_errors.py</code>, <code>results/real_errors.md</code>).</p>
+</div>
+</template>
+
+<section class="band alt" id="lessons">
+<div class="wrap">
+<h2>What the rounds taught</h2>
+<div class="lessons">
+<div><h3>Trust the evaluator only at the leaves</h3><p>Back values up through the model's exact probabilities. Blending interior estimates back in cost 0.13 to 0.23. Monte-Carlo mean backups (UCT) cost 0.07.</p></div>
+<div><h3>The remaining error is bias, not noise</h3><p>Re-asking the estimator averages away sample noise only. With exact leaf values on the same explored graph, regret was zero; with bias left in, infinite resampling did not help.</p></div>
+<div><h3>Reassessment as designed in PR 1 gave no gain</h3><p>The run above shows why: re-scoring changes nothing until the world changes (rounds 3, 6 and 9 move nothing), and in the benchmark nothing changes within one decision's search except fresh noisy samples. Its useful part survives as the backup, which re-scores every explored state after each expansion.</p></div>
+<div><h3>Backup rule beats selection rule</h3><p>Three different ways to choose what to expand land on the same score. Exact bounds save 15 to 45% of value calls at the same score, which matters if each call is an LLM.</p></div>
+</div>
+<p class="small" style="margin-top:18px">Caveats from the overnight summary: these are toy worlds with a synthetic estimator; the robot world's decisions turned out easy (the budget rarely binds); gains from round 3 on are about 1 to 2% of success.</p>
+<footer><p>Source: <a href="https://github.com/pransil/Goal-directed-beam-search-with-agency/pull/2">PR 2</a> (benchmark and rounds, built on PR 1). The beam run is a trace of <code>RankedSearch(top_k=3, reassess_every=3, store_max=40)</code> on <code>world.py</code>; the traced run returns the same plan and the same active paths each round as the untraced search.</p></footer>
+</div>
+</section>
+
+<script>
+const D={"A":{"nodes":[[-1,0,0,"start","start",null],[0,1,1,"+1","+1",null],[0,2,1,"+2","+2",null],[0,3,1,"+3","+3",null],[1,2,2,"+1","+1 +1",null],[1,3,2,"+2","+1 +2",null],[2,3,2,"+1","+2 +1",null],[2,4,2,"+2","+2 +2",null],[1,4,2,"+3","+1 +3",null],[3,4,2,"+1","+3 +1",null],[2,5,2,"+3","+2 +3",null],[3,5,2,"+2","+3 +2",null],[3,6,2,"+3","+3 +3",null],[4,3,3,"+1","+1 +1 +1",null],[5,4,3,"+1","+1 +2 +1",null],[6,4,3,"+1","+2 +1 +1",null],[4,4,3,"+2","+1 +1 +2",null],[5,5,3,"+2","+1 +2 +2",null],[6,5,3,"+2","+2 +1 +2",null],[4,5,3,"+3","+1 +1 +3",null],[5,6,3,"+3","+1 +2 +3",null],[6,6,3,"+3","+2 +1 +3",null],[13,4,4,"+1","+1 +1 +1 +1",null],[13,5,4,"+2","+1 +1 +1 +2",null],[14,5,4,"+1","+1 +2 +1 +1",null],[15,5,4,"+1","+2 +1 +1 +1",null],[14,6,4,"+2","+1 +2 +1 +2",null],[15,6,4,"+2","+2 +1 +1 +2",null],[13,6,4,"+3","+1 +1 +1 +3",null],[14,7,4,"+3","+1 +2 +1 +3",null],[15,7,4,"+3","+2 +1 +1 +3",null],[22,5,5,"+1","+1 +1 +1 +1 +1",null],[22,6,5,"+2","+1 +1 +1 +1 +2",null],[23,6,5,"+1","+1 +1 +1 +2 +1",null],[24,6,5,"+1","+1 +2 +1 +1 +1",null],[23,7,5,"+2","+1 +1 +1 +2 +2",null],[24,7,5,"+2","+1 +2 +1 +1 +2",null],[22,7,5,"+3","+1 +1 +1 +1 +3",null],[23,8,5,"+3","+1 +1 +1 +2 +3",null],[24,8,5,"+3","+1 +2 +1 +1 +3",null],[31,6,6,"+1","+1 +1 +1 +1 +1 +1",null],[31,7,6,"+2","+1 +1 +1 +1 +1 +2",null],[32,7,6,"+1","+1 +1 +1 +1 +2 +1",null],[33,7,6,"+1","+1 +1 +1 +2 +1 +1",null],[32,8,6,"+2","+1 +1 +1 +1 +2 +2",null],[33,8,6,"+2","+1 +1 +1 +2 +1 +2",null],[31,8,6,"+3","+1 +1 +1 +1 +1 +3",null],[32,9,6,"+3","+1 +1 +1 +1 +2 +3",null],[33,9,6,"+3","+1 +1 +1 +2 +1 +3",null],[40,7,7,"+1","+1 +1 +1 +1 +1 +1 +1",null],[40,8,7,"+2","+1 +1 +1 +1 +1 +1 +2",null],[41,8,7,"+1","+1 +1 +1 +1 +1 +2 +1",null],[41,7,7,"inspect","+1 +1 +1 +1 +1 +2 inspect","ok"],[34,7,7,"+1","+1 +2 +1 +1 +1 +1",null],[34,8,7,"+2","+1 +2 +1 +1 +1 +2",null],[41,9,7,"+2","+1 +1 +1 +1 +1 +2 +2",null],[40,9,7,"+3","+1 +1 +1 +1 +1 +1 +3",null],[34,9,7,"+3","+1 +2 +1 +1 +1 +3",null],[41,10,7,"+3","+1 +1 +1 +1 +1 +2 +3","ok"],[41,7,7,"+3","+1 +1 +1 +1 +1 +2 +3","out"],[41,7,7,"inspect","+1 +1 +1 +1 +1 +2 inspect","out"],[49,8,8,"+1","+1 +1 +1 +1 +1 +1 +1 +1",null],[49,7,8,"inspect","+1 +1 +1 +1 +1 +1 +1 inspect","ok"],[50,9,8,"+1","+1 +1 +1 +1 +1 +1 +2 +1",null],[50,8,8,"inspect","+1 +1 +1 +1 +1 +1 +2 inspect","ok"],[51,9,8,"+1","+1 +1 +1 +1 +1 +2 +1 +1",null],[51,8,8,"inspect","+1 +1 +1 +1 +1 +2 +1 inspect","ok"],[49,9,8,"+2","+1 +1 +1 +1 +1 +1 +1 +2",null],[50,10,8,"+2","+1 +1 +1 +1 +1 +1 +2 +2","ok"],[51,10,8,"+2","+1 +1 +1 +1 +1 +2 +1 +2","ok"],[49,10,8,"+3","+1 +1 +1 +1 +1 +1 +1 +3","ok"],[49,7,8,"+3","+1 +1 +1 +1 +1 +1 +1 +3","out"],[49,7,8,"inspect","+1 +1 +1 +1 +1 +1 +1 inspect","out"],[50,8,8,"+2","+1 +1 +1 +1 +1 +1 +2 +2","out"],[50,8,8,"inspect","+1 +1 +1 +1 +1 +1 +2 inspect","out"],[51,8,8,"+2","+1 +1 +1 +1 +1 +2 +1 +2","out"],[51,8,8,"inspect","+1 +1 +1 +1 +1 +2 +1 inspect","out"],[61,9,9,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1",null],[61,8,9,"inspect","+1 +1 +1 +1 +1 +1 +1 +1 inspect","ok"],[62,8,9,"+1","+1 +1 +1 +1 +1 +1 +1 inspect +1","ok"],[63,10,9,"+1","+1 +1 +1 +1 +1 +1 +2 +1 +1","ok"],[63,9,9,"inspect","+1 +1 +1 +1 +1 +1 +2 +1 inspect","ok"],[62,9,9,"+2","+1 +1 +1 +1 +1 +1 +1 inspect +2","ok"],[61,10,9,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +2","ok"],[63,11,9,"+2","+1 +1 +1 +1 +1 +1 +2 +1 +2","ok"],[62,10,9,"+3","+1 +1 +1 +1 +1 +1 +1 inspect +3","ok"],[61,8,9,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +2","out"],[61,8,9,"inspect","+1 +1 +1 +1 +1 +1 +1 +1 inspect","out"],[63,9,9,"+1","+1 +1 +1 +1 +1 +1 +2 +1 +1","out"],[63,9,9,"+2","+1 +1 +1 +1 +1 +1 +2 +1 +2","out"],[63,9,9,"+3","+1 +1 +1 +1 +1 +1 +2 +1 +3","out"],[63,9,9,"inspect","+1 +1 +1 +1 +1 +1 +2 +1 inspect","out"],[63,12,9,"+3","+1 +1 +1 +1 +1 +1 +2 +1 +3","ok"],[77,9,10,"inspect","+1 +1 +1 +1 +1 +1 +1 +1 +1 inspect","ok"],[78,9,10,"+1","+1 +1 +1 +1 +1 +1 +1 +1 inspect +1","ok"],[79,9,10,"+1","+1 +1 +1 +1 +1 +1 +1 inspect +1 +1","ok"],[77,10,10,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1","ok"],[77,11,10,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +1 +2","ok"],[78,10,10,"+2","+1 +1 +1 +1 +1 +1 +1 +1 inspect +2","ok"],[79,10,10,"+2","+1 +1 +1 +1 +1 +1 +1 inspect +1 +2","ok"],[77,9,10,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1","out"],[77,9,10,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +1 +2","out"],[77,9,10,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +1 +3","out"],[77,9,10,"inspect","+1 +1 +1 +1 +1 +1 +1 +1 +1 inspect","out"],[77,12,10,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +1 +3","ok"],[93,11,11,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +1 inspect +2","ok"],[94,11,11,"+2","+1 +1 +1 +1 +1 +1 +1 +1 inspect +1 +2","ok"],[95,11,11,"+2","+1 +1 +1 +1 +1 +1 +1 inspect +1 +1 +2","ok"],[93,12,11,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +1 inspect +3","ok"],[94,12,11,"+3","+1 +1 +1 +1 +1 +1 +1 +1 inspect +1 +3","ok"],[95,12,11,"+3","+1 +1 +1 +1 +1 +1 +1 inspect +1 +1 +3","ok"],[93,10,11,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1 inspect +1","ok"],[94,10,11,"+1","+1 +1 +1 +1 +1 +1 +1 +1 inspect +1 +1","ok"],[95,10,11,"+1","+1 +1 +1 +1 +1 +1 +1 inspect +1 +1 +1","ok"],[96,12,12,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2","ok"],[64,10,12,"+2","+1 +1 +1 +1 +1 +1 +2 inspect +2","ok"],[96,13,12,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +3","ok"],[65,11,12,"+2","+1 +1 +1 +1 +1 +2 +1 +1 +2","ok"],[65,9,12,"inspect","+1 +1 +1 +1 +1 +2 +1 +1 inspect","ok"],[65,12,12,"+3","+1 +1 +1 +1 +1 +2 +1 +1 +3","ok"],[65,9,12,"+1","+1 +1 +1 +1 +1 +2 +1 +1 +1","out"],[65,9,12,"+2","+1 +1 +1 +1 +1 +2 +1 +1 +2","out"],[65,9,12,"+3","+1 +1 +1 +1 +1 +2 +1 +1 +3","out"],[65,9,12,"inspect","+1 +1 +1 +1 +1 +2 +1 +1 inspect","out"],[96,11,12,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +1","ok"],[65,10,12,"+1","+1 +1 +1 +1 +1 +2 +1 +1 +1","ok"],[64,9,12,"+1","+1 +1 +1 +1 +1 +1 +2 inspect +1","ok"],[114,14,13,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2","ok"],[80,12,13,"+2","+1 +1 +1 +1 +1 +1 +2 +1 +1 +2","ok"],[83,12,13,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +2 +2","ok"],[114,15,13,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +3","ok"],[80,13,13,"+3","+1 +1 +1 +1 +1 +1 +2 +1 +1 +3","ok"],[83,13,13,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +2 +3","ok"],[114,13,13,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +1","ok"],[80,11,13,"+1","+1 +1 +1 +1 +1 +1 +2 +1 +1 +1","ok"],[83,11,13,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +2 +1","ok"],[127,16,14,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2","ok"],[128,14,14,"+2","+1 +1 +1 +1 +1 +1 +2 +1 +1 +2 +2","ok"],[98,12,14,"+2","+1 +1 +1 +1 +1 +1 +1 +1 inspect +2 +2","ok"],[127,17,14,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +3","ok"],[128,15,14,"+3","+1 +1 +1 +1 +1 +1 +2 +1 +1 +2 +3","ok"],[98,13,14,"+3","+1 +1 +1 +1 +1 +1 +1 +1 inspect +2 +3","ok"],[127,15,14,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +1","ok"],[128,13,14,"+1","+1 +1 +1 +1 +1 +1 +2 +1 +1 +2 +1","ok"],[98,11,14,"+1","+1 +1 +1 +1 +1 +1 +1 +1 inspect +2 +1","ok"],[136,18,15,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2 +2","ok"],[137,16,15,"+2","+1 +1 +1 +1 +1 +1 +2 +1 +1 +2 +2 +2","ok"],[99,12,15,"+2","+1 +1 +1 +1 +1 +1 +1 inspect +1 +2 +2","ok"],[136,19,15,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2 +3","ok"],[137,17,15,"+3","+1 +1 +1 +1 +1 +1 +2 +1 +1 +2 +2 +3","ok"],[99,13,15,"+3","+1 +1 +1 +1 +1 +1 +1 inspect +1 +2 +3","ok"],[136,17,15,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2 +1","ok"],[137,15,15,"+1","+1 +1 +1 +1 +1 +1 +2 +1 +1 +2 +2 +1","ok"],[99,11,15,"+1","+1 +1 +1 +1 +1 +1 +1 inspect +1 +2 +1","ok"],[145,20,16,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2 +2 +2","ok"],[129,14,16,"+2","+1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2","ok"],[138,14,16,"+2","+1 +1 +1 +1 +1 +1 +1 +1 inspect +2 +2 +2","ok"],[145,21,16,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2 +2 +3","ok"],[129,15,16,"+3","+1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +3","ok"],[138,15,16,"+3","+1 +1 +1 +1 +1 +1 +1 +1 inspect +2 +2 +3","ok"],[145,19,16,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2 +2 +1","ok"],[129,13,16,"+1","+1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +1","ok"],[138,13,16,"+1","+1 +1 +1 +1 +1 +1 +1 +1 inspect +2 +2 +1","ok"]],"rounds":[{"r":0,"re":false,"rows":[[0,0.06079,0.0608,1.0,1.0,1.0,0.06079]],"drop":[],"done":false,"g":{}},{"r":1,"re":false,"rows":[[1,0.06079,0.0675,0.9,1.0,1.0,0.06079],[2,0.04503,0.075,0.6,1.0,1.0,0.04503],[3,0.02502,0.0834,0.3,1.0,1.0,0.02502]],"drop":[],"done":false,"g":{}},{"r":2,"re":false,"rows":[[4,0.06079,0.075,0.81,1.0,1.0,0.06079],[5,0.04503,0.0834,0.54,1.0,1.0,0.04503],[6,0.04503,0.0834,0.54,1.0,1.0,0.04503],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[9,0.02502,0.0927,0.27,1.0,1.0,0.02502],[10,0.01853,0.1029,0.18,1.0,1.0,0.01853],[11,0.01853,0.1029,0.18,1.0,1.0,0.01853],[12,0.01029,0.1144,0.09,1.0,1.0,0.01029]],"drop":[],"done":false,"g":{}},{"r":3,"re":true,"rows":[[13,0.06079,0.0834,0.729,1.0,1.0,0.06079],[14,0.04503,0.0927,0.486,1.0,1.0,0.04503],[15,0.04503,0.0927,0.486,1.0,1.0,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[9,0.02502,0.0927,0.27,1.0,1.0,0.02502],[19,0.02502,0.1029,0.243,1.0,1.0,0.02502],[20,0.01853,0.1144,0.162,1.0,1.0,0.01853],[21,0.01853,0.1144,0.162,1.0,1.0,0.01853],[10,0.01853,0.1029,0.18,1.0,1.0,0.01853],[11,0.01853,0.1029,0.18,1.0,1.0,0.01853],[12,0.01029,0.1144,0.09,1.0,1.0,0.01029]],"drop":[],"done":false,"g":{}},{"r":4,"re":false,"rows":[[22,0.06079,0.0927,0.6561,1.0,1.0,0.06079],[23,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[24,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[25,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[26,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[27,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[28,0.02502,0.1144,0.2187,1.0,1.0,0.02502],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[9,0.02502,0.0927,0.27,1.0,1.0,0.02502],[19,0.02502,0.1029,0.243,1.0,1.0,0.02502],[20,0.01853,0.1144,0.162,1.0,1.0,0.01853],[21,0.01853,0.1144,0.162,1.0,1.0,0.01853],[29,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[30,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[10,0.01853,0.1029,0.18,1.0,1.0,0.01853],[11,0.01853,0.1029,0.18,1.0,1.0,0.01853],[12,0.01029,0.1144,0.09,1.0,1.0,0.01029]],"drop":[],"done":false,"g":{}},{"r":5,"re":false,"rows":[[31,0.06079,0.1029,0.5905,1.0,1.0,0.06079],[32,0.04503,0.1144,0.3937,1.0,1.0,0.04503],[33,0.04503,0.1144,0.3937,1.0,1.0,0.04503],[34,0.04503,0.1144,0.3937,1.0,1.0,0.04503],[25,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[26,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[27,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[35,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[36,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[28,0.02502,0.1144,0.2187,1.0,1.0,0.02502],[37,0.02502,0.1271,0.1968,1.0,1.0,0.02502],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[9,0.02502,0.0927,0.27,1.0,1.0,0.02502],[19,0.02502,0.1029,0.243,1.0,1.0,0.02502],[20,0.01853,0.1144,0.162,1.0,1.0,0.01853],[21,0.01853,0.1144,0.162,1.0,1.0,0.01853],[29,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[30,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[38,0.01853,0.1412,0.1312,1.0,1.0,0.01853],[39,0.01853,0.1412,0.1312,1.0,1.0,0.01853],[10,0.01853,0.1029,0.18,1.0,1.0,0.01853],[11,0.01853,0.1029,0.18,1.0,1.0,0.01853],[12,0.01029,0.1144,0.09,1.0,1.0,0.01029]],"drop":[],"done":false,"g":{}},{"r":6,"re":true,"rows":[[40,0.06079,0.1144,0.5314,1.0,1.0,0.06079],[34,0.04503,0.1144,0.3937,1.0,1.0,0.04503],[41,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[25,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[42,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[43,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[26,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[27,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[44,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[45,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[35,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[36,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[46,0.02502,0.1412,0.1771,1.0,1.0,0.02502],[28,0.02502,0.1144,0.2187,1.0,1.0,0.02502],[37,0.02502,0.1271,0.1968,1.0,1.0,0.02502],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[9,0.02502,0.0927,0.27,1.0,1.0,0.02502],[19,0.02502,0.1029,0.243,1.0,1.0,0.02502],[20,0.01853,0.1144,0.162,1.0,1.0,0.01853],[21,0.01853,0.1144,0.162,1.0,1.0,0.01853],[29,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[30,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[38,0.01853,0.1412,0.1312,1.0,1.0,0.01853],[39,0.01853,0.1412,0.1312,1.0,1.0,0.01853],[47,0.01853,0.1569,0.1181,1.0,1.0,0.01853],[48,0.01853,0.1569,0.1181,1.0,1.0,0.01853],[10,0.01853,0.1029,0.18,1.0,1.0,0.01853],[11,0.01853,0.1029,0.18,1.0,1.0,0.01853],[12,0.01029,0.1144,0.09,1.0,1.0,0.01029]],"drop":[],"done":false,"g":{}},{"r":7,"re":false,"rows":[[49,0.06079,0.1271,0.4783,1.0,1.0,0.06079],[50,0.04503,0.1412,0.3189,1.0,1.0,0.04503],[51,0.04503,0.1412,0.3189,1.0,1.0,0.04503],[52,0.04503,0.2542,0.3543,1.0,0.5,0.04503],[25,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[42,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[43,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[53,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[26,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[27,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[44,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[45,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[54,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[55,0.03335,0.1569,0.2126,1.0,1.0,0.03335],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[35,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[36,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[46,0.02502,0.1412,0.1771,1.0,1.0,0.02502],[56,0.02502,0.1569,0.1594,1.0,1.0,0.02502],[28,0.02502,0.1144,0.2187,1.0,1.0,0.02502],[37,0.02502,0.1271,0.1968,1.0,1.0,0.02502],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[9,0.02502,0.0927,0.27,1.0,1.0,0.02502],[19,0.02502,0.1029,0.243,1.0,1.0,0.02502],[20,0.01853,0.1144,0.162,1.0,1.0,0.01853],[21,0.01853,0.1144,0.162,1.0,1.0,0.01853],[29,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[30,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[38,0.01853,0.1412,0.1312,1.0,1.0,0.01853],[39,0.01853,0.1412,0.1312,1.0,1.0,0.01853],[47,0.01853,0.1569,0.1181,1.0,1.0,0.01853],[48,0.01853,0.1569,0.1181,1.0,1.0,0.01853],[57,0.01853,0.1569,0.1181,1.0,1.0,0.01853],[58,0.01853,0.3487,0.1063,0.5,1.0,0.01853],[10,0.01853,0.1029,0.18,1.0,1.0,0.01853],[11,0.01853,0.1029,0.18,1.0,1.0,0.01853],[12,0.01029,0.1144,0.09,1.0,1.0,0.01029]],"drop":[[59,"zero"],[60,"zero"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":8,"re":false,"rows":[[61,0.06079,0.1412,0.4305,1.0,1.0,0.06079],[62,0.06079,0.2542,0.4783,1.0,0.5,0.06079],[63,0.04503,0.1569,0.287,1.0,1.0,0.04503],[64,0.04503,0.2824,0.3189,1.0,0.5,0.04503],[65,0.04503,0.1569,0.287,1.0,1.0,0.04503],[66,0.04503,0.2824,0.3189,1.0,0.5,0.04503],[52,0.04503,0.2542,0.3543,1.0,0.5,0.04503],[67,0.04503,0.1569,0.287,1.0,1.0,0.04503],[25,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[42,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[43,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[53,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[26,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[27,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[44,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[45,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[54,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[55,0.03335,0.1569,0.2126,1.0,1.0,0.03335],[68,0.03335,0.3487,0.1913,0.5,1.0,0.03335],[69,0.03335,0.3487,0.1913,0.5,1.0,0.03335],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[35,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[36,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[46,0.02502,0.1412,0.1771,1.0,1.0,0.02502],[56,0.02502,0.1569,0.1594,1.0,1.0,0.02502],[28,0.02502,0.1144,0.2187,1.0,1.0,0.02502],[37,0.02502,0.1271,0.1968,1.0,1.0,0.02502],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[9,0.02502,0.0927,0.27,1.0,1.0,0.02502],[70,0.02502,0.3487,0.1435,0.5,1.0,0.02502],[19,0.02502,0.1029,0.243,1.0,1.0,0.02502],[20,0.01853,0.1144,0.162,1.0,1.0,0.01853],[21,0.01853,0.1144,0.162,1.0,1.0,0.01853],[29,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[30,0.01853,0.1271,0.1458,1.0,1.0,0.01853],[38,0.01853,0.1412,0.1312,1.0,1.0,0.01853],[39,0.01853,0.1412,0.1312,1.0,1.0,0.01853]],"drop":[[71,"zero"],[72,"zero"],[73,"zero"],[74,"zero"],[75,"zero"],[76,"zero"],[47,"cap"],[48,"cap"],[57,"cap"],[58,"cap"],[10,"cap"],[11,"cap"],[12,"cap"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":9,"re":true,"rows":[[77,0.06079,0.1569,0.3874,1.0,1.0,0.06079],[78,0.06079,0.2824,0.4305,1.0,0.5,0.06079],[79,0.06079,0.2824,0.4305,1.0,0.5,0.06079],[64,0.04503,0.2824,0.3189,1.0,0.5,0.04503],[65,0.04503,0.1569,0.287,1.0,1.0,0.04503],[66,0.04503,0.2824,0.3189,1.0,0.5,0.04503],[80,0.04503,0.3487,0.2583,0.5,1.0,0.04503],[81,0.04503,0.3138,0.287,1.0,0.5,0.04503],[52,0.04503,0.2542,0.3543,1.0,0.5,0.04503],[67,0.04503,0.1569,0.287,1.0,1.0,0.04503],[82,0.04503,0.3138,0.287,1.0,0.5,0.04503],[25,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[42,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[43,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[53,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[83,0.04503,0.3487,0.2583,0.5,1.0,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[26,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[27,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[44,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[45,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[54,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[55,0.03335,0.1569,0.2126,1.0,1.0,0.03335],[68,0.03335,0.3487,0.1913,0.5,1.0,0.03335],[69,0.03335,0.3487,0.1913,0.5,1.0,0.03335],[84,0.03335,0.3874,0.1722,0.5,1.0,0.03335],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[35,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[36,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[46,0.02502,0.1412,0.1771,1.0,1.0,0.02502],[56,0.02502,0.1569,0.1594,1.0,1.0,0.02502],[28,0.02502,0.1144,0.2187,1.0,1.0,0.02502],[37,0.02502,0.1271,0.1968,1.0,1.0,0.02502],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[9,0.02502,0.0927,0.27,1.0,1.0,0.02502],[70,0.02502,0.3487,0.1435,0.5,1.0,0.02502],[85,0.02502,0.3487,0.1435,1.0,0.5,0.02502],[19,0.02502,0.1029,0.243,1.0,1.0,0.02502]],"drop":[[86,"zero"],[87,"zero"],[88,"zero"],[89,"zero"],[90,"zero"],[91,"zero"],[92,"cap"],[20,"cap"],[21,"cap"],[29,"cap"],[30,"cap"],[38,"cap"],[39,"cap"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":10,"re":false,"rows":[[93,0.06079,0.3138,0.3874,1.0,0.5,0.06079],[94,0.06079,0.3138,0.3874,1.0,0.5,0.06079],[95,0.06079,0.3138,0.3874,1.0,0.5,0.06079],[96,0.06079,0.3487,0.3487,0.5,1.0,0.06079],[64,0.04503,0.2824,0.3189,1.0,0.5,0.04503],[65,0.04503,0.1569,0.287,1.0,1.0,0.04503],[66,0.04503,0.2824,0.3189,1.0,0.5,0.04503],[80,0.04503,0.3487,0.2583,0.5,1.0,0.04503],[81,0.04503,0.3138,0.287,1.0,0.5,0.04503],[52,0.04503,0.2542,0.3543,1.0,0.5,0.04503],[67,0.04503,0.1569,0.287,1.0,1.0,0.04503],[82,0.04503,0.3138,0.287,1.0,0.5,0.04503],[25,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[42,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[43,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[53,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[83,0.04503,0.3487,0.2583,0.5,1.0,0.04503],[97,0.04503,0.3874,0.2325,0.5,1.0,0.04503],[98,0.04503,0.3487,0.2583,1.0,0.5,0.04503],[99,0.04503,0.3487,0.2583,1.0,0.5,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[26,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[27,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[44,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[45,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[54,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[55,0.03335,0.1569,0.2126,1.0,1.0,0.03335],[68,0.03335,0.3487,0.1913,0.5,1.0,0.03335],[69,0.03335,0.3487,0.1913,0.5,1.0,0.03335],[84,0.03335,0.3874,0.1722,0.5,1.0,0.03335],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[35,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[36,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[46,0.02502,0.1412,0.1771,1.0,1.0,0.02502],[56,0.02502,0.1569,0.1594,1.0,1.0,0.02502],[28,0.02502,0.1144,0.2187,1.0,1.0,0.02502],[37,0.02502,0.1271,0.1968,1.0,1.0,0.02502],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502]],"drop":[[100,"zero"],[101,"zero"],[102,"zero"],[103,"zero"],[9,"cap"],[70,"cap"],[85,"cap"],[104,"cap"],[19,"cap"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":11,"re":false,"rows":[[96,0.06079,0.3487,0.3487,0.5,1.0,0.06079],[64,0.04503,0.2824,0.3189,1.0,0.5,0.04503],[65,0.04503,0.1569,0.287,1.0,1.0,0.04503],[66,0.04503,0.2824,0.3189,1.0,0.5,0.04503],[80,0.04503,0.3487,0.2583,0.5,1.0,0.04503],[81,0.04503,0.3138,0.287,1.0,0.5,0.04503],[52,0.04503,0.2542,0.3543,1.0,0.5,0.04503],[67,0.04503,0.1569,0.287,1.0,1.0,0.04503],[82,0.04503,0.3138,0.287,1.0,0.5,0.04503],[25,0.04503,0.1029,0.4374,1.0,1.0,0.04503],[42,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[43,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[53,0.04503,0.1271,0.3543,1.0,1.0,0.04503],[83,0.04503,0.3487,0.2583,0.5,1.0,0.04503],[97,0.04503,0.3874,0.2325,0.5,1.0,0.04503],[98,0.04503,0.3487,0.2583,1.0,0.5,0.04503],[99,0.04503,0.3487,0.2583,1.0,0.5,0.04503],[16,0.04503,0.0927,0.486,1.0,1.0,0.04503],[26,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[27,0.03335,0.1144,0.2916,1.0,1.0,0.03335],[44,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[45,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[54,0.03335,0.1412,0.2362,1.0,1.0,0.03335],[55,0.03335,0.1569,0.2126,1.0,1.0,0.03335],[68,0.03335,0.3487,0.1913,0.5,1.0,0.03335],[69,0.03335,0.3487,0.1913,0.5,1.0,0.03335],[84,0.03335,0.3874,0.1722,0.5,1.0,0.03335],[7,0.03335,0.0927,0.36,1.0,1.0,0.03335],[17,0.03335,0.1029,0.324,1.0,1.0,0.03335],[18,0.03335,0.1029,0.324,1.0,1.0,0.03335],[35,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[36,0.03335,0.1271,0.2624,1.0,1.0,0.03335],[46,0.02502,0.1412,0.1771,1.0,1.0,0.02502],[56,0.02502,0.1569,0.1594,1.0,1.0,0.02502],[28,0.02502,0.1144,0.2187,1.0,1.0,0.02502],[37,0.02502,0.1271,0.1968,1.0,1.0,0.02502],[8,0.02502,0.0927,0.27,1.0,1.0,0.02502],[105,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[106,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[107,0.00904,0.0778,0.2325,1.0,0.5,0.00904]],"drop":[[108,"cap"],[109,"cap"],[110,"cap"],[111,"cap"],[112,"cap"],[113,"cap"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":12,"re":true,"rows":[[114,0.01356,0.1296,0.2092,0.5,1.0,0.01356],[80,0.01004,0.0778,0.2583,0.5,1.0,0.04503],[83,0.01004,0.0778,0.2583,0.5,1.0,0.04503],[98,0.01004,0.0778,0.2583,1.0,0.5,0.04503],[99,0.01004,0.0778,0.2583,1.0,0.5,0.04503],[97,0.00904,0.0778,0.2325,0.5,1.0,0.04503],[105,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[106,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[107,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[66,0.00744,0.0467,0.3189,1.0,0.5,0.04503],[68,0.00744,0.0778,0.1913,0.5,1.0,0.03335],[69,0.00744,0.0778,0.1913,0.5,1.0,0.03335],[115,0.00744,0.0778,0.1913,1.0,0.5,0.00744],[116,0.00678,0.1296,0.1046,0.5,1.0,0.00678],[84,0.00669,0.0778,0.1722,0.5,1.0,0.03335],[117,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[81,0.00669,0.0467,0.287,1.0,0.5,0.04503],[118,0.00669,0.0467,0.287,1.0,0.5,0.00669],[67,0.00669,0.0233,0.287,1.0,1.0,0.04503],[82,0.00669,0.0467,0.287,1.0,0.5,0.04503],[119,0.00558,0.1296,0.0861,0.5,1.0,0.00558],[44,0.00551,0.0233,0.2362,1.0,1.0,0.03335],[45,0.00551,0.0233,0.2362,1.0,1.0,0.03335],[54,0.00551,0.0233,0.2362,1.0,1.0,0.03335],[52,0.00496,0.028,0.3543,1.0,0.5,0.04503],[55,0.00496,0.0233,0.2126,1.0,1.0,0.03335],[42,0.00496,0.014,0.3543,1.0,1.0,0.04503],[43,0.00496,0.014,0.3543,1.0,1.0,0.04503],[53,0.00496,0.014,0.3543,1.0,1.0,0.04503],[46,0.00413,0.0233,0.1771,1.0,1.0,0.02502],[16,0.00408,0.0084,0.486,1.0,1.0,0.04503],[26,0.00408,0.014,0.2916,1.0,1.0,0.03335],[27,0.00408,0.014,0.2916,1.0,1.0,0.03335],[56,0.00372,0.0233,0.1594,1.0,1.0,0.02502],[25,0.00367,0.0084,0.4374,1.0,1.0,0.04503],[35,0.00367,0.014,0.2624,1.0,1.0,0.03335],[36,0.00367,0.014,0.2624,1.0,1.0,0.03335],[28,0.00306,0.014,0.2187,1.0,1.0,0.02502],[7,0.00302,0.0084,0.36,1.0,1.0,0.03335],[37,0.00275,0.014,0.1968,1.0,1.0,0.02502]],"drop":[[120,"zero"],[121,"zero"],[122,"zero"],[123,"zero"],[17,"cap"],[18,"cap"],[124,"cap"],[8,"cap"],[125,"cap"],[126,"cap"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":13,"re":false,"rows":[[127,0.01356,0.216,0.1255,0.5,1.0,0.01356],[128,0.01004,0.1296,0.155,0.5,1.0,0.01004],[98,0.01004,0.0778,0.2583,1.0,0.5,0.01004],[99,0.01004,0.0778,0.2583,1.0,0.5,0.01004],[129,0.01004,0.1296,0.155,0.5,1.0,0.01004],[97,0.00904,0.0778,0.2325,0.5,1.0,0.00904],[105,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[106,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[107,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[66,0.00744,0.0467,0.3189,1.0,0.5,0.00744],[68,0.00744,0.0778,0.1913,0.5,1.0,0.00744],[69,0.00744,0.0778,0.1913,0.5,1.0,0.00744],[115,0.00744,0.0778,0.1913,1.0,0.5,0.00744],[130,0.00678,0.216,0.0628,0.5,1.0,0.00678],[116,0.00678,0.1296,0.1046,0.5,1.0,0.00678],[84,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[117,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[81,0.00669,0.0467,0.287,1.0,0.5,0.00669],[118,0.00669,0.0467,0.287,1.0,0.5,0.00669],[67,0.00669,0.0233,0.287,1.0,1.0,0.00669],[82,0.00669,0.0467,0.287,1.0,0.5,0.00669],[119,0.00558,0.1296,0.0861,0.5,1.0,0.00558],[44,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[45,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[54,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[131,0.00502,0.1296,0.0775,0.5,1.0,0.00502],[132,0.00502,0.1296,0.0775,0.5,1.0,0.00502],[52,0.00496,0.028,0.3543,1.0,0.5,0.00496],[55,0.00496,0.0233,0.2126,1.0,1.0,0.00496],[42,0.00496,0.014,0.3543,1.0,1.0,0.00496],[43,0.00496,0.014,0.3543,1.0,1.0,0.00496],[53,0.00496,0.014,0.3543,1.0,1.0,0.00496],[46,0.00413,0.0233,0.1771,1.0,1.0,0.00413],[16,0.00408,0.0084,0.486,1.0,1.0,0.00408],[26,0.00408,0.014,0.2916,1.0,1.0,0.00408],[27,0.00408,0.014,0.2916,1.0,1.0,0.00408],[56,0.00372,0.0233,0.1594,1.0,1.0,0.00372],[25,0.00367,0.0084,0.4374,1.0,1.0,0.00367],[35,0.00367,0.014,0.2624,1.0,1.0,0.00367],[36,0.00367,0.014,0.2624,1.0,1.0,0.00367]],"drop":[[28,"cap"],[7,"cap"],[37,"cap"],[133,"cap"],[134,"cap"],[135,"cap"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":14,"re":false,"rows":[[136,0.01356,0.36,0.0753,0.5,1.0,0.01356],[137,0.01004,0.216,0.093,0.5,1.0,0.01004],[99,0.01004,0.0778,0.2583,1.0,0.5,0.01004],[129,0.01004,0.1296,0.155,0.5,1.0,0.01004],[138,0.01004,0.1296,0.155,1.0,0.5,0.01004],[97,0.00904,0.0778,0.2325,0.5,1.0,0.00904],[105,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[106,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[107,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[66,0.00744,0.0467,0.3189,1.0,0.5,0.00744],[68,0.00744,0.0778,0.1913,0.5,1.0,0.00744],[69,0.00744,0.0778,0.1913,0.5,1.0,0.00744],[115,0.00744,0.0778,0.1913,1.0,0.5,0.00744],[130,0.00678,0.216,0.0628,0.5,1.0,0.00678],[116,0.00678,0.1296,0.1046,0.5,1.0,0.00678],[139,0.00678,0.36,0.0377,0.5,1.0,0.00678],[84,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[117,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[81,0.00669,0.0467,0.287,1.0,0.5,0.00669],[118,0.00669,0.0467,0.287,1.0,0.5,0.00669],[67,0.00669,0.0233,0.287,1.0,1.0,0.00669],[82,0.00669,0.0467,0.287,1.0,0.5,0.00669],[119,0.00558,0.1296,0.0861,0.5,1.0,0.00558],[44,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[45,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[54,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[131,0.00502,0.1296,0.0775,0.5,1.0,0.00502],[140,0.00502,0.216,0.0465,0.5,1.0,0.00502],[132,0.00502,0.1296,0.0775,0.5,1.0,0.00502],[141,0.00502,0.1296,0.0775,1.0,0.5,0.00502],[52,0.00496,0.028,0.3543,1.0,0.5,0.00496],[55,0.00496,0.0233,0.2126,1.0,1.0,0.00496],[42,0.00496,0.014,0.3543,1.0,1.0,0.00496],[43,0.00496,0.014,0.3543,1.0,1.0,0.00496],[53,0.00496,0.014,0.3543,1.0,1.0,0.00496],[46,0.00413,0.0233,0.1771,1.0,1.0,0.00413],[16,0.00408,0.0084,0.486,1.0,1.0,0.00408],[26,0.00408,0.014,0.2916,1.0,1.0,0.00408],[27,0.00408,0.014,0.2916,1.0,1.0,0.00408],[56,0.00372,0.0233,0.1594,1.0,1.0,0.00372]],"drop":[[25,"cap"],[35,"cap"],[36,"cap"],[142,"cap"],[143,"cap"],[144,"cap"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":15,"re":true,"rows":[[145,0.01356,0.6,0.0452,0.5,1.0,0.01356],[129,0.01004,0.1296,0.155,0.5,1.0,0.01004],[138,0.01004,0.1296,0.155,1.0,0.5,0.01004],[146,0.01004,0.36,0.0558,0.5,1.0,0.01004],[147,0.01004,0.1296,0.155,1.0,0.5,0.01004],[97,0.00904,0.0778,0.2325,0.5,1.0,0.00904],[105,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[106,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[107,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[66,0.00744,0.0467,0.3189,1.0,0.5,0.00744],[68,0.00744,0.0778,0.1913,0.5,1.0,0.00744],[69,0.00744,0.0778,0.1913,0.5,1.0,0.00744],[115,0.00744,0.0778,0.1913,1.0,0.5,0.00744],[130,0.00678,0.216,0.0628,0.5,1.0,0.00678],[116,0.00678,0.1296,0.1046,0.5,1.0,0.00678],[139,0.00678,0.36,0.0377,0.5,1.0,0.00678],[148,0.00678,0.6,0.0226,0.5,1.0,0.00678],[84,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[117,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[81,0.00669,0.0467,0.287,1.0,0.5,0.00669],[118,0.00669,0.0467,0.287,1.0,0.5,0.00669],[67,0.00669,0.0233,0.287,1.0,1.0,0.00669],[82,0.00669,0.0467,0.287,1.0,0.5,0.00669],[119,0.00558,0.1296,0.0861,0.5,1.0,0.00558],[44,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[45,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[54,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[131,0.00502,0.1296,0.0775,0.5,1.0,0.00502],[140,0.00502,0.216,0.0465,0.5,1.0,0.00502],[132,0.00502,0.1296,0.0775,0.5,1.0,0.00502],[141,0.00502,0.1296,0.0775,1.0,0.5,0.00502],[149,0.00502,0.36,0.0279,0.5,1.0,0.00502],[150,0.00502,0.1296,0.0775,1.0,0.5,0.00502],[52,0.00496,0.028,0.3543,1.0,0.5,0.00496],[55,0.00496,0.0233,0.2126,1.0,1.0,0.00496],[42,0.00496,0.014,0.3543,1.0,1.0,0.00496],[43,0.00496,0.014,0.3543,1.0,1.0,0.00496],[53,0.00496,0.014,0.3543,1.0,1.0,0.00496],[46,0.00413,0.0233,0.1771,1.0,1.0,0.00413],[16,0.00408,0.0084,0.486,1.0,1.0,0.00408]],"drop":[[26,"cap"],[27,"cap"],[56,"cap"],[151,"cap"],[152,"cap"],[153,"cap"]],"done":false,"g":{"bridge=ok":0.5,"bridge=out":0.5}},{"r":16,"re":false,"rows":[[154,0.01356,1.0,0.0271,0.5,1.0,0.01356],[146,0.01004,0.36,0.0558,0.5,1.0,0.01004],[147,0.01004,0.1296,0.155,1.0,0.5,0.01004],[155,0.01004,0.216,0.093,0.5,1.0,0.01004],[156,0.01004,0.216,0.093,1.0,0.5,0.01004],[97,0.00904,0.0778,0.2325,0.5,1.0,0.00904],[105,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[106,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[107,0.00904,0.0778,0.2325,1.0,0.5,0.00904],[66,0.00744,0.0467,0.3189,1.0,0.5,0.00744],[68,0.00744,0.0778,0.1913,0.5,1.0,0.00744],[69,0.00744,0.0778,0.1913,0.5,1.0,0.00744],[115,0.00744,0.0778,0.1913,1.0,0.5,0.00744],[130,0.00678,0.216,0.0628,0.5,1.0,0.00678],[116,0.00678,0.1296,0.1046,0.5,1.0,0.00678],[139,0.00678,0.36,0.0377,0.5,1.0,0.00678],[148,0.00678,0.6,0.0226,0.5,1.0,0.00678],[157,0.00678,1.0,0.0136,0.5,1.0,0.00678],[84,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[117,0.00669,0.0778,0.1722,0.5,1.0,0.00669],[81,0.00669,0.0467,0.287,1.0,0.5,0.00669],[118,0.00669,0.0467,0.287,1.0,0.5,0.00669],[67,0.00669,0.0233,0.287,1.0,1.0,0.00669],[82,0.00669,0.0467,0.287,1.0,0.5,0.00669],[119,0.00558,0.1296,0.0861,0.5,1.0,0.00558],[44,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[45,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[54,0.00551,0.0233,0.2362,1.0,1.0,0.00551],[131,0.00502,0.1296,0.0775,0.5,1.0,0.00502],[140,0.00502,0.216,0.0465,0.5,1.0,0.00502],[132,0.00502,0.1296,0.0775,0.5,1.0,0.00502],[141,0.00502,0.1296,0.0775,1.0,0.5,0.00502],[149,0.00502,0.36,0.0279,0.5,1.0,0.00502],[150,0.00502,0.1296,0.0775,1.0,0.5,0.00502],[158,0.00502,0.216,0.0465,0.5,1.0,0.00502],[159,0.00502,0.216,0.0465,1.0,0.5,0.00502],[52,0.00496,0.028,0.3543,1.0,0.5,0.00496],[55,0.00496,0.0233,0.2126,1.0,1.0,0.00496],[42,0.00496,0.014,0.3543,1.0,1.0,0.00496],[43,0.00496,0.014,0.3543,1.0,1.0,0.00496]],"drop":[[53,"cap"],[46,"cap"],[16,"cap"],[160,"cap"],[161,"cap"],[162,"cap"]],"done":true,"g":{"bridge=ok":0.5,"bridge=out":0.5}}],"result":{"path":"+1 +1 +1 +1 +1 +1 +1 +1 +1 +1 +2 +2 +2 +2 +2","pos":0.013556617751088004,"guesses":[["bridge","ok"]]}},"C":{"nodes":[[-1,0,0,"start","start",null],[0,1,1,"+1","+1",null],[0,2,1,"+2","+2",null],[0,3,1,"+3","+3",null],[1,2,2,"+1","+1 +1",null],[1,3,2,"+2","+1 +2",null],[2,3,2,"+1","+2 +1",null],[2,4,2,"+2","+2 +2",null],[1,4,2,"+3","+1 +3",null],[3,4,2,"+1","+3 +1",null],[2,5,2,"+3","+2 +3",null],[3,5,2,"+2","+3 +2",null],[3,6,2,"+3","+3 +3",null],[4,3,3,"+1","+1 +1 +1",null],[5,4,3,"+1","+1 +2 +1",null],[6,4,3,"+1","+2 +1 +1",null],[4,4,3,"+2","+1 +1 +2",null],[5,5,3,"+2","+1 +2 +2",null],[6,5,3,"+2","+2 +1 +2",null],[4,5,3,"+3","+1 +1 +3",null],[5,6,3,"+3","+1 +2 +3",null],[6,6,3,"+3","+2 +1 +3",null],[13,4,4,"+1","+1 +1 +1 +1",null],[13,5,4,"+2","+1 +1 +1 +2",null],[14,5,4,"+1","+1 +2 +1 +1",null],[15,5,4,"+1","+2 +1 +1 +1",null],[14,6,4,"+2","+1 +2 +1 +2",null],[15,6,4,"+2","+2 +1 +1 +2",null],[13,6,4,"+3","+1 +1 +1 +3",null],[14,7,4,"+3","+1 +2 +1 +3",null],[15,7,4,"+3","+2 +1 +1 +3",null],[22,5,5,"+1","+1 +1 +1 +1 +1",null],[22,6,5,"+2","+1 +1 +1 +1 +2",null],[23,6,5,"+1","+1 +1 +1 +2 +1",null],[24,6,5,"+1","+1 +2 +1 +1 +1",null],[23,7,5,"+2","+1 +1 +1 +2 +2",null],[24,7,5,"+2","+1 +2 +1 +1 +2",null],[22,7,5,"+3","+1 +1 +1 +1 +3",null],[23,8,5,"+3","+1 +1 +1 +2 +3",null],[24,8,5,"+3","+1 +2 +1 +1 +3",null],[31,6,6,"+1","+1 +1 +1 +1 +1 +1",null],[31,7,6,"+2","+1 +1 +1 +1 +1 +2",null],[31,8,6,"+3","+1 +1 +1 +1 +1 +3",null],[25,6,6,"+1","+2 +1 +1 +1 +1",null],[25,7,6,"+2","+2 +1 +1 +1 +2",null],[25,8,6,"+3","+2 +1 +1 +1 +3",null],[32,7,6,"+1","+1 +1 +1 +1 +2 +1",null],[32,8,6,"+2","+1 +1 +1 +1 +2 +2",null],[32,9,6,"+3","+1 +1 +1 +1 +2 +3",null]],"rounds":[{"r":0,"re":false,"rows":[[0,0.10942,0.1094,1.0,1.0,1.0,0.10942]],"drop":[],"done":false,"g":{}},{"r":1,"re":false,"rows":[[1,0.10942,0.1216,0.9,1.0,1.0,0.10942],[2,0.08105,0.1351,0.6,1.0,1.0,0.08105],[3,0.04503,0.1501,0.3,1.0,1.0,0.04503]],"drop":[],"done":false,"g":{}},{"r":2,"re":false,"rows":[[4,0.10942,0.1351,0.81,1.0,1.0,0.10942],[5,0.08105,0.1501,0.54,1.0,1.0,0.08105],[6,0.08105,0.1501,0.54,1.0,1.0,0.08105],[7,0.06004,0.1668,0.36,1.0,1.0,0.06004],[8,0.04503,0.1668,0.27,1.0,1.0,0.04503],[9,0.04503,0.1668,0.27,1.0,1.0,0.04503],[10,0.03335,0.1853,0.18,1.0,1.0,0.03335],[11,0.03335,0.1853,0.18,1.0,1.0,0.03335],[12,0.01853,0.2059,0.09,1.0,1.0,0.01853]],"drop":[],"done":false,"g":{}},{"r":3,"re":true,"rows":[[13,0.10942,0.1501,0.729,1.0,1.0,0.10942],[14,0.08105,0.1668,0.486,1.0,1.0,0.08105],[15,0.08105,0.1668,0.486,1.0,1.0,0.08105],[16,0.08105,0.1668,0.486,1.0,1.0,0.08105],[17,0.06004,0.1853,0.324,1.0,1.0,0.06004],[18,0.06004,0.1853,0.324,1.0,1.0,0.06004],[7,0.06004,0.1668,0.36,1.0,1.0,0.06004],[8,0.04503,0.1668,0.27,1.0,1.0,0.04503],[9,0.04503,0.1668,0.27,1.0,1.0,0.04503],[19,0.04503,0.1853,0.243,1.0,1.0,0.04503],[10,0.03335,0.1853,0.18,1.0,1.0,0.03335],[11,0.03335,0.1853,0.18,1.0,1.0,0.03335],[20,0.03335,0.2059,0.162,1.0,1.0,0.03335],[21,0.03335,0.2059,0.162,1.0,1.0,0.03335],[12,0.01853,0.2059,0.09,1.0,1.0,0.01853]],"drop":[],"done":false,"g":{}},{"r":4,"re":false,"rows":[[22,0.10942,0.1668,0.6561,1.0,1.0,0.10942],[23,0.08105,0.1853,0.4374,1.0,1.0,0.08105],[24,0.08105,0.1853,0.4374,1.0,1.0,0.08105],[25,0.08105,0.1853,0.4374,1.0,1.0,0.08105],[16,0.08105,0.1668,0.486,1.0,1.0,0.08105],[17,0.06004,0.1853,0.324,1.0,1.0,0.06004],[18,0.06004,0.1853,0.324,1.0,1.0,0.06004],[26,0.06004,0.2059,0.2916,1.0,1.0,0.06004],[27,0.06004,0.2059,0.2916,1.0,1.0,0.06004],[7,0.06004,0.1668,0.36,1.0,1.0,0.06004],[8,0.04503,0.1668,0.27,1.0,1.0,0.04503],[9,0.04503,0.1668,0.27,1.0,1.0,0.04503],[28,0.04503,0.2059,0.2187,1.0,1.0,0.04503],[19,0.04503,0.1853,0.243,1.0,1.0,0.04503],[29,0.03335,0.2288,0.1458,1.0,1.0,0.03335],[30,0.03335,0.2288,0.1458,1.0,1.0,0.03335],[10,0.03335,0.1853,0.18,1.0,1.0,0.03335],[11,0.03335,0.1853,0.18,1.0,1.0,0.03335],[20,0.03335,0.2059,0.162,1.0,1.0,0.03335],[21,0.03335,0.2059,0.162,1.0,1.0,0.03335],[12,0.01853,0.2059,0.09,1.0,1.0,0.01853]],"drop":[],"done":false,"g":{}},{"r":5,"re":false,"rows":[[31,0.10942,0.1853,0.5905,1.0,1.0,0.10942],[25,0.08105,0.1853,0.4374,1.0,1.0,0.08105],[32,0.08105,0.2059,0.3937,1.0,1.0,0.08105],[33,0.08105,0.2059,0.3937,1.0,1.0,0.08105],[34,0.08105,0.2059,0.3937,1.0,1.0,0.08105],[16,0.08105,0.1668,0.486,1.0,1.0,0.08105],[17,0.06004,0.1853,0.324,1.0,1.0,0.06004],[18,0.06004,0.1853,0.324,1.0,1.0,0.06004],[26,0.06004,0.2059,0.2916,1.0,1.0,0.06004],[27,0.06004,0.2059,0.2916,1.0,1.0,0.06004],[35,0.06004,0.2288,0.2624,1.0,1.0,0.06004],[36,0.06004,0.2288,0.2624,1.0,1.0,0.06004],[7,0.06004,0.1668,0.36,1.0,1.0,0.06004],[37,0.04503,0.2288,0.1968,1.0,1.0,0.04503],[8,0.04503,0.1668,0.27,1.0,1.0,0.04503],[9,0.04503,0.1668,0.27,1.0,1.0,0.04503],[28,0.04503,0.2059,0.2187,1.0,1.0,0.04503],[19,0.04503,0.1853,0.243,1.0,1.0,0.04503],[29,0.03335,0.2288,0.1458,1.0,1.0,0.03335],[30,0.03335,0.2288,0.1458,1.0,1.0,0.03335],[10,0.03335,0.1853,0.18,1.0,1.0,0.03335],[11,0.03335,0.1853,0.18,1.0,1.0,0.03335],[20,0.03335,0.2059,0.162,1.0,1.0,0.03335],[21,0.03335,0.2059,0.162,1.0,1.0,0.03335],[38,0.03335,0.2542,0.1312,1.0,1.0,0.03335],[39,0.03335,0.2542,0.1312,1.0,1.0,0.03335],[12,0.01853,0.2059,0.09,1.0,1.0,0.01853]],"drop":[],"done":false,"g":{}},{"r":6,"re":true,"rows":[],"drop":[[33,"zero"],[34,"zero"],[16,"zero"],[17,"zero"],[18,"zero"],[26,"zero"],[27,"zero"],[35,"zero"],[36,"zero"],[7,"zero"],[37,"zero"],[8,"zero"],[9,"zero"],[28,"zero"],[19,"zero"],[29,"zero"],[30,"zero"],[10,"zero"],[11,"zero"],[20,"zero"],[21,"zero"],[38,"zero"],[39,"zero"],[12,"zero"],[40,"zero"],[41,"zero"],[42,"zero"],[43,"zero"],[44,"zero"],[45,"zero"],[46,"zero"],[47,"zero"],[48,"zero"]],"done":false,"g":{}}],"result":null},"grid":{"n":8,"walls":[[2,0],[2,1],[2,2],[2,5],[2,6],[3,5],[4,7],[5,4],[7,0],[7,4]],"hazard":[[1,3,0.064],[1,4,0.161],[1,7,0.194],[3,6,0.207],[5,2,0.161],[5,7,0.188],[6,0,0.071],[6,2,0.208],[6,3,0.054],[6,5,0.152],[7,2,0.166],[2,3,0.494]],"doors":[[2,4],[2,7]],"prior":[0.32,0.31],"start":[0,6],"goal":[7,6],"V":0.422},"robot":{"nodes":{"0":[1.0,4.0],"1":[3.0,6.2],"2":[5.0,6.2],"3":[3.0,1.8],"4":[5.0,1.8],"5":[3.5,4.0],"6":[7.2,6.2],"7":[7.2,1.8],"8":[11.0,4.0],"9":[9.2,6.2],"10":[9.2,1.8]},"edges":[[0,1],[0,3],[0,5],[5,1],[5,3],[1,2],[3,4],[5,2],[5,4],[2,6],[4,7],[6,9],[7,10],[9,8],[10,8],[6,8],[7,8]],"north":[5.638224142620371,6.76177585737963],"south":[1.15,2.45],"pits":[[2.162337623936137,3.015761476305579,2.862337623936137,3.715761476305579],[1.9,4.631089223969125,2.6,5.3310892239691245],[1.8854587462303853,2.780577557674912,2.5854587462303855,3.4805775576749123],[3.65,2.415692312286473,4.35,3.1156923122864733],[9.282282249117198,4.367321840186799,9.982282249117198,5.067321840186798]],"p_square":0.89},"oracle":{"grid-0.3":0.3779,"grid-0.5":0.3779,"grid-0.8":0.3779,"robot-0.5":0.7533}};
+</script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const NS='http://www.w3.org/2000/svg';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const f3=x=>x>=0.1?x.toFixed(2):x.toFixed(3);
+
+/* ---------- captions (written from the traced data) ---------- */
+const CAP={
+A:[
+['Start','One path on the list: the start, with PoS 0.061 (its value: the best plan\'s chance of reaching 20). It is expanded.'],
+['Three children','+1, +2 and +3 each make a path. PoS = step probability × value from where it lands. All three fit in the beam of 3, so all are expanded.'],
+['The beam starts to bite','9 paths, but only the top 3 are expanded. The other 6 stay on the list, dormant. The +1 chain leads at 0.061: 90% steps keep almost all the PoS.'],
+['First reassessment','Every 3 rounds all stored values are refreshed. Nothing in the world has changed, so no PoS moves (shaded rows mark reassessment rounds).'],
+['Ties','The list grows by up to 9 paths a round (3 expanded × 3 actions). Many paths tie at 0.045, so which of them gets expanded is decided by list order.'],
+['Still tied','The +1 chain keeps the lead. The tied 0.045 paths take turns in slots 2 and 3.'],
+['A dormant path comes back','Reassessment again, still no change. +1 +2 +1 +1 +1, dormant since round 5, re-enters the top 3 because the tie order shifted.'],
+['Near the bridge','The list hits its cap of 40. From 7 the robot can inspect the bridge, and inspecting is worth its (zero) cost, so it is proposed. Its "bridge out" outcome has PoS 0 and is dropped at once; its "ok" outcome is scored by the whole action (×0.5).'],
+['Inspect joins the beam','Inspect at 7 ties the walking path at 0.061 and gets expanded. 13 paths drop: 6 are branches where the bridge turns out to be out (no way across, PoS 0) and 7 are cut by the cap of 40.'],
+['Inspect paths hold on','Reassessment, no change in any score. Inspect paths now survive the recheck (this round dropped them before the fix), so two of the top 3 have inspected. 13 paths drop: 6 with PoS 0 (bridge out), 7 cut by the cap.'],
+['Shock: +1 now fails','From round 10 the +1 step succeeds 20% of the time, not 90%. All three expanded paths have inspected and stand at 9. Their children are valued under the new odds, so they score low.'],
+['Stale scores lead','No child from round 10 reaches the top 3. The leaders are older paths whose stored values still assume +1 works 90%. They are stale, and nothing has corrected them yet.'],
+['Reassessment fixes it','31 paths are re-scored under the new odds and most fall from 0.045–0.061 to about 0.01. The new leader is at 12, reached by a +2 step. From here plans use +2 (60%).'],
+['+2 chain advances','The leader moves 2 a round. An inspect path, now crossing with a +2 step, holds slot 3. The list stays at its cap of 40 and the 6 lowest paths are cut each round.'],
+['Inspect keeps a place','The leader reaches 16. Inspect paths stay in the beam at 0.010, behind the leader\'s 0.014.'],
+['Reassessment, no change','Values are refreshed again; the odds have not changed since round 12, so nothing moves. The leader reaches 18.'],
+['Goal on top: done','A path reaches 20 and ranks first, so it is returned. PoS 0.014. It crosses on a guess (bridge ok, 50%). It beats the inspect plans (0.010) only because its +1 steps were planned before round 10 and keep their 90%; the inspect paths reached the bridge after the shock.']
+],
+C:[
+['Start','Same world, but the bridge is 90% likely to be ok, there is no way to inspect it, and in truth it is out. Evidence arrives at round 6.'],
+['Three children','+1, +2, +3, all expanded.'],
+['The beam starts to bite','Top 3 expanded, 6 dormant.'],
+['Reassessment','Nothing has changed, so nothing moves.'],
+['Growing','Up to 9 new paths a round.'],
+['Growing','27 paths on the list, none near the bridge yet.'],
+['Bridge revealed out','At round 6 the evidence says the bridge is out. Reassessment re-scores every path: with no way across, every value is 0, so all 33 paths drop and the search returns no plan. That is the right answer: no route exists.']
+]};
+
+const ODDS=[['+1','90% (20% from round 10)',90,20],['+2','60%',60],['+3','30%',30]];
+$('odds').innerHTML=ODDS.map(o=>`<div class="odd"><b>${o[0]}</b><div class="t"><i style="width:${o[2]}%"></i></div><span>${o[1]}</span></div>`).join('');
+
+/* ---------- beam run ---------- */
+let S='A',R=0,timer=null;
+function runLen(label){
+  if(label==='start')return 'start';
+  const t=label.split(' ');const out=[];
+  for(let i=0;i<t.length;){
+    let w=t[i];if(w==='assume'){w=t[i]+' '+t[i+1];i++;}
+    let j=i+1,n=1;while(j<t.length&&t[j]===t[i]&&w===t[i]){n++;j++;}
+    out.push(n>1?`${w} ×${n}`:w);i=j;
+  }
+  return out.join(', ');
+}
+function prep(sc){
+  const d=D[sc];if(d._p)return d;
+  const N=d.nodes.length;const first=new Array(N).fill(99);
+  d.rounds.forEach(rd=>{rd.rows.forEach(r=>first[r[0]]=Math.min(first[r[0]],rd.r));rd.drop.forEach(x=>first[x[0]]=Math.min(first[x[0]],rd.r));});
+  d.first=first;
+  // per-round sets
+  d.sets=d.rounds.map(rd=>({list:new Set(rd.rows.map(r=>r[0])),act:new Set(rd.rows.slice(0,3).map(r=>r[0])),drop:new Set(rd.drop.map(x=>x[0]))}));
+  // jitter for nodes sharing (x,row)
+  const grp={};d.nodes.forEach((n,i)=>{const k=n[1]+'|'+first[i];(grp[k]=grp[k]||[]).push(i);});
+  d.jit=new Array(N).fill(0);
+  d.gsz=new Array(N).fill(1);Object.values(grp).forEach(g=>g.forEach((i,k)=>{d.jit[i]=k-(g.length-1)/2;d.gsz[i]=g.length;}));
+  d.maxPos=Math.max(...d.rounds.flatMap(rd=>rd.rows.map(r=>r[1])));
+  d._p=1;return d;
+}
+function stateAt(d,i,R){
+  if(d.first[i]>R)return 'hidden';
+  const s=d.sets[R];
+  if(s.act.has(i))return 'act';
+  if(s.list.has(i))return 'dorm';
+  for(let r=0;r<=R;r++)if(d.sets[r].drop.has(i))return 'drop';
+  for(let r=0;r<R;r++)if(d.sets[r].act.has(i))return 'exp';
+  return 'gone';
+}
+function drawTree(){
+  const d=prep(S),svg=$('tree');
+  const W=Math.max(300,svg.clientWidth||600);
+  const nR=d.rounds.length,top=30,rowH=W<500?21:24,left=W<500?34:44,right=12;
+  const H=top+nR*rowH+8;
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('height',H);
+  const X=x=>left+(W-left-right)*x/20, Y=r=>top+r*rowH+rowH/2;
+  const ux=(W-left-right)/20;
+  const gs=i=>d.gsz[i]>1?Math.min(6,0.8*ux/(d.gsz[i]-1)):0;
+  const px=i=>X(d.nodes[i][1])+d.jit[i]*gs(i), py=i=>Y(d.first[i])+(d.gsz[i]>3?((Math.round(d.jit[i]*2)%2)?3:-3):0);
+  let s='';
+  // reassessment stripes
+  d.rounds.forEach(rd=>{if(rd.re)s+=`<rect x="0" y="${Y(rd.r)-rowH/2}" width="${W}" height="${rowH}" fill="var(--plane)" opacity=".55"/>`;});
+  // current round band
+  s+=`<rect x="${left-4}" y="${Y(R)-rowH/2}" width="${W-left-right+8}" height="${rowH}" fill="none" stroke="var(--ink)" stroke-width="1.5" rx="3"/>`;
+  // bridge
+  s+=`<rect x="${X(10)-ux*0.32}" y="${top-6}" width="${ux*0.64}" height="${H-top}" fill="var(--mute)" opacity=".18"/>`;
+  s+=`<text x="${X(10)}" y="${top-12}" text-anchor="middle" font-size="12" fill="var(--mute)">bridge</text>`;
+  s+=`<text x="${X(20)}" y="${top-12}" text-anchor="end" font-size="12" fill="var(--ink)" font-weight="700">goal 20</text>`;
+  s+=`<text x="${X(0)}" y="${top-12}" text-anchor="start" font-size="12" fill="var(--mute)">0</text>`;
+  for(let x=0;x<=20;x+=5)if(x%10)s+=`<text x="${X(x)}" y="${top-12}" text-anchor="middle" font-size="12" fill="var(--mute)">${x}</text>`;
+  // row labels
+  d.rounds.forEach(rd=>{s+=`<text x="${left-10}" y="${Y(rd.r)+4}" text-anchor="end" font-size="12" fill="${rd.r===R?'var(--ink)':'var(--mute)'}" font-weight="${rd.r===R?700:400}">${rd.r}</text>`;});
+  // shock line
+  if(S==='A'){const y=Y(10)-rowH/2;s+=`<line x1="${left-4}" x2="${W-right}" y1="${y}" y2="${y}" stroke="var(--ink)" stroke-dasharray="5 4"/><text x="${W-right}" y="${y-4}" text-anchor="end" font-size="12" fill="var(--ink)">+1 drops to 20%</text>`;}
+  else{const y=Y(6)-rowH/2;s+=`<line x1="${left-4}" x2="${W-right}" y1="${y}" y2="${y}" stroke="var(--ink)" stroke-dasharray="5 4"/><text x="${W-right}" y="${y-4}" text-anchor="end" font-size="12" fill="var(--ink)">bridge revealed out</text>`;}
+  // live lineage: ancestors of active nodes
+  const live=new Set();d.sets[R].act.forEach(i=>{let k=i;while(k>=0&&!live.has(k)){live.add(k);k=d.nodes[k][0];}});
+  const st=d.nodes.map((n,i)=>stateAt(d,i,R));
+  // edges
+  let e1='',e2='';
+  d.nodes.forEach((n,i)=>{if(st[i]==='hidden'||n[0]<0)return;const p=n[0];
+    const l=`<line x1="${px(p)}" y1="${py(p)}" x2="${px(i)}" y2="${py(i)}"`;
+    if(live.has(i))e2+=l+` stroke="var(--ink)" stroke-width="2.4"/>`;
+    else e1+=l+` stroke="var(--mute)" stroke-width="1" opacity="${st[i]==='drop'?.35:.55}"/>`;});
+  s+=e1+e2;
+  // nodes
+  let nd='',na='';
+  d.nodes.forEach((n,i)=>{const t=st[i];if(t==='hidden')return;const x=px(i),y=py(i);
+    if(t==='act')na+=`<circle cx="${x}" cy="${y}" r="6.5" fill="var(--acc)" stroke="#111" stroke-width="1.8"/>`;
+    else if(t==='dorm')nd+=`<circle cx="${x}" cy="${y}" r="4.2" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/>`;
+    else if(t==='exp')nd+=`<circle cx="${x}" cy="${y}" r="2.6" fill="var(--ink)"/>`;
+    else if(t==='drop')nd+=`<path d="M${x-3.5} ${y-3.5}l7 7M${x+3.5} ${y-3.5}l-7 7" stroke="var(--mute)" stroke-width="1.6"/>`;
+  });
+  s+=nd+na;
+  svg.innerHTML=s;
+}
+function drawList(){
+  const d=prep(S),rd=d.rounds[R],prev=R>0?d.sets[R-1]:null;
+  $('rl').textContent=`Round ${R}${rd.re?' · reassess':''}`;
+  const rows=rd.rows.slice(0,8);
+  $('ln').textContent=`${rd.rows.length} on the list · cap 40`;
+  $('list').innerHTML=rows.length?rows.map((r,k)=>{
+    const [i,pos,v,w,gf,cf,pv]=r,n=d.nodes[i],tags=[];
+    if(k<3)tags.push(`<span class="tag a">${rd.done&&k===0?'returned':'expanded'}</span>`);
+    if(d.first[i]===R&&R>0)tags.push('<span class="tag">new</span>');
+    else if(k<3&&prev&&!prev.act.has(i)&&R>0)tags.push('<span class="tag">back from dormant</span>');
+    if(pv!==null&&Math.abs(pv-pos)>1e-9)tags.push(`<span class="tag">re-scored ${f3(pv)} → ${f3(pos)}</span>`);
+    if(gf<1)tags.push(`<span class="tag">guess: bridge ok ×${gf}</span>`);
+    if(cf<1)tags.push(`<span class="tag">inspect, whole-action ×${cf}</span>`);
+    const parts=[`w ${f3(w)}`,`v ${f3(v)}`];if(gf<1)parts.push(`g ${gf}`);if(cf<1)parts.push(`c ${cf}`);
+    return `<div class="row${k<3?' on':''}"><span class="rk">${k+1}</span><span class="pt">${esc(runLen(n[4]))} <span class="small">→ at ${n[1]}</span></span><span class="pv">${f3(pos)}</span>
+    <div class="bar"><i style="width:${(100*pos/d.maxPos).toFixed(1)}%"></i></div>
+    <div class="why">${tags.join('')}<span>${parts.join(' × ')}</span></div></div>`;}).join('')
+    :'<div class="more" style="color:var(--ink);font-weight:700">The list is empty: no plan exists.</div>';
+  const zero=rd.drop.filter(x=>x[1]==='zero').length,cap=rd.drop.filter(x=>x[1]==='cap').length,rest=Math.max(0,rd.rows.length-8);
+  const bits=[];if(rest)bits.push(`${rest} more dormant paths below`);if(zero)bits.push(`${zero} dropped with PoS 0`);if(cap)bits.push(`${cap} cut by the cap of 40`);
+  $('more').textContent=bits.join(' · ');
+  const c=CAP[S][R]||['',''];$('cap').innerHTML=`<b>${esc(c[0])}</b>${esc(c[1])}`;
+  $('slider').max=d.rounds.length-1;$('slider').value=R;
+}
+function show(){drawTree();drawList();}
+function go(r){const n=D[S].rounds.length;R=Math.max(0,Math.min(n-1,r));show();}
+function stop(){if(timer){clearInterval(timer);timer=null;$('play').textContent='Play';}}
+$('prev').onclick=()=>{stop();go(R-1);};
+$('next').onclick=()=>{stop();go(R+1);};
+$('slider').oninput=e=>{stop();go(+e.target.value);};
+$('play').onclick=()=>{if(timer){stop();return;}if(R>=D[S].rounds.length-1)R=-1;$('play').textContent='Pause';
+  timer=setInterval(()=>{if(R>=D[S].rounds.length-1){stop();return;}go(R+1);},1700);};
+const setS=s=>{stop();S=s;$('sA').setAttribute('aria-pressed',s==='A');$('sC').setAttribute('aria-pressed',s==='C');go(0);};
+$('sA').onclick=()=>setS('A');$('sC').onclick=()=>setS('C');
+document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key==='ArrowRight'){stop();go(R+1);}if(e.key==='ArrowLeft'){stop();go(R-1);}});
+const roT=new ResizeObserver(()=>drawTree());roT.observe($('tree'));
+R=10;show();
+
+/* ---------- world drawings ---------- */
+{ // number line
+  const X=x=>20+x*15;let s=`<line x1="${X(0)}" x2="${X(20)}" y1="62" y2="62" stroke="var(--ink)" stroke-width="2"/>`;
+  for(let x=0;x<=20;x++)s+=`<line x1="${X(x)}" x2="${X(x)}" y1="58" y2="66" stroke="var(--ink)"/>`;
+  [0,5,15].forEach(x=>s+=`<text x="${X(x)}" y="84" font-size="12" text-anchor="middle" fill="var(--mute)">${x}</text>`);
+  s+=`<rect x="${X(10)-6}" y="50" width="12" height="24" fill="var(--acc)" stroke="#111"/><text x="${X(10)}" y="88" font-size="12" text-anchor="middle" fill="var(--ink)" font-weight="700">bridge ?</text>`;
+  s+=`<text x="${X(20)}" y="84" font-size="12" text-anchor="middle" font-weight="700" fill="var(--ink)">goal</text>`;
+  s+=`<rect x="${X(7)}" y="70" width="${X(9)-X(7)}" height="4" fill="var(--mute)"/><text x="${X(8)}" y="44" font-size="11" text-anchor="middle" fill="var(--mute)">inspect 7–9</text>`;
+  [[1,'+1'],[2,'+2'],[3,'+3']].forEach(([a,l],k)=>{const x0=X(0),x1=X(a),h=8+k*8;s+=`<path d="M${x0} 58 Q${(x0+x1)/2} ${58-h*2} ${x1} 58" fill="none" stroke="var(--ink)" stroke-width="1.4"/><text x="${x1+3}" y="${50-k*9}" font-size="11" fill="var(--ink)">${l}</text>`;});
+  s+=`<path d="M${X(8)} 58 Q${X(9.5)} 20 ${X(11)} 58" fill="none" stroke="var(--mute)" stroke-dasharray="3 3"/><text x="${X(11)+3}" y="30" font-size="11" fill="var(--mute)">+3 from 8: blocked</text>`;
+  $('wNum').innerHTML=s;
+}
+{ // barrier
+  let s=`<rect x="0" y="108" width="340" height="22" fill="var(--plane)"/>`;
+  s+=`<rect x="150" y="30" width="16" height="78" fill="var(--ink)"/><text x="174" y="104" font-size="12" text-anchor="start" fill="var(--mute)">barrier</text>`;
+  s+=`<circle cx="70" cy="86" r="20" fill="var(--bg)" stroke="var(--ink)" stroke-width="2"/><circle cx="78" cy="80" r="3" fill="var(--ink)"/><text x="70" y="124" font-size="12" text-anchor="middle" fill="var(--ink)">robot (front)</text>`;
+  s+=`<rect x="228" y="76" width="30" height="30" fill="var(--acc)" stroke="#111" stroke-width="1.5"/><text x="243" y="97" font-size="18" text-anchor="middle" font-weight="700" fill="#111">?</text><text x="243" y="124" font-size="12" text-anchor="middle" fill="var(--ink)">square 95% / circle</text>`;
+  s+=`<path d="M92 78 C120 6 200 4 212 60" fill="none" stroke="var(--ink)" stroke-dasharray="4 4" stroke-width="1.5"/><text x="232" y="40" font-size="12" fill="var(--ink)">look around</text><text x="232" y="54" font-size="12" fill="var(--mute)">costs PoS</text>`;
+  $('wBar').innerHTML=s;
+}
+{ // grid
+  const g=D.grid,c=40;let s='';
+  const hz={};g.hazard.forEach(h=>hz[h[0]+','+h[1]]=h[2]);const wl=new Set(g.walls.map(w=>w.join(',')));
+  for(let x=0;x<g.n;x++)for(let y=0;y<g.n;y++){const k=x+','+y;
+    let fill='var(--bg)',op=1;if(wl.has(k))fill='var(--ink)';else if(hz[k]!=null){fill='var(--mute)';op=0.15+hz[k]*1.6;}
+    s+=`<rect x="${x*c}" y="${y*c}" width="${c}" height="${c}" fill="${fill}" opacity="${Math.min(1,op).toFixed(2)}"/>`;}
+  for(let i=0;i<=g.n;i++)s+=`<line x1="${i*c}" x2="${i*c}" y1="0" y2="${g.n*c}" stroke="var(--plane)"/><line y1="${i*c}" y2="${i*c}" x1="0" x2="${g.n*c}" stroke="var(--plane)"/>`;
+  g.doors.forEach((d,i)=>s+=`<rect x="${d[0]*c+3}" y="${d[1]*c+3}" width="${c-6}" height="${c-6}" fill="var(--acc)" stroke="#111" stroke-width="1.5"/><text x="${d[0]*c+c/2}" y="${d[1]*c+c/2+4}" font-size="11" text-anchor="middle" fill="#111" font-weight="700">${Math.round(g.prior[i]*100)}%</text>`);
+  const og=g.hazard.find(h=>h[2]>0.3);if(og)s+=`<text x="${og[0]*c+c/2}" y="${og[1]*c+c/2+4}" font-size="11" text-anchor="middle" fill="var(--bg)" font-weight="700">${Math.round(og[2]*100)}%</text>`;
+  const lab=(p,t)=>s+=`<circle cx="${p[0]*c+c/2}" cy="${p[1]*c+c/2}" r="14" fill="var(--ink)"/><text x="${p[0]*c+c/2}" y="${p[1]*c+c/2+5}" font-size="14" text-anchor="middle" fill="var(--bg)" font-weight="700">${t}</text>`;
+  lab(g.start,'S');lab(g.goal,'G');
+  $('wGrid').innerHTML=s;
+}
+{ // robot room (pymunk y is up; flip)
+  const r=D.robot,k=28,ox=12,oy=12,X=x=>ox+x*k,Y=y=>oy+(8-y)*k;let s='';
+  s+=`<rect x="${X(0)}" y="${Y(8)}" width="${12*k}" height="${8*k}" fill="var(--bg)" stroke="var(--ink)" stroke-width="3"/>`;
+  const ys=[0,r.south[0],r.south[1],r.north[0],r.north[1],8];
+  [[0,1],[2,3],[4,5]].forEach(([a,b])=>s+=`<line x1="${X(6)}" x2="${X(6)}" y1="${Y(ys[a])}" y2="${Y(ys[b])}" stroke="var(--ink)" stroke-width="5"/>`);
+  r.pits.forEach(p=>s+=`<rect x="${X(p[0])}" y="${Y(p[3])}" width="${(p[2]-p[0])*k}" height="${(p[3]-p[1])*k}" fill="var(--ink)" opacity=".75" rx="3"/>`);
+  r.edges.forEach(([a,b])=>{const A=r.nodes[a],B=r.nodes[b];s+=`<line x1="${X(A[0])}" y1="${Y(A[1])}" x2="${X(B[0])}" y2="${Y(B[1])}" stroke="var(--mute)" stroke-width="1.2" stroke-dasharray="3 3"/>`;});
+  Object.entries(r.nodes).forEach(([i,p])=>s+=`<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="${i==='0'||i==='8'?9:4}" fill="${i==='0'||i==='8'?'var(--ink)':'var(--bg)'}" stroke="var(--ink)" stroke-width="1.4"/>`);
+  s+=`<text x="${X(1)}" y="${Y(4)+4}" font-size="10" text-anchor="middle" fill="var(--bg)" font-weight="700">S</text><text x="${X(11)}" y="${Y(4)+4}" font-size="10" text-anchor="middle" fill="var(--bg)" font-weight="700">G</text>`;
+  s+=`<rect x="${X(6)-12}" y="${Y(6.2)-12}" width="24" height="24" fill="var(--plane)" stroke="var(--ink)" stroke-width="1.5" transform="rotate(12 ${X(6)} ${Y(6.2)})"/>`;
+  s+=`<text x="${X(6)+16}" y="${Y(6.2)-16}" font-size="12" fill="var(--ink)">crate</text>`;
+  s+=`<rect x="${X(6)-12}" y="${Y(1.8)-12}" width="24" height="24" fill="var(--acc)" stroke="#111" stroke-width="1.5"/><text x="${X(6)}" y="${Y(1.8)+5}" font-size="14" text-anchor="middle" fill="#111" font-weight="700">?</text>`;
+  s+=`<text x="${X(6)+16}" y="${Y(1.8)+26}" font-size="12" fill="var(--ink)">hidden: square ${Math.round(r.p_square*100)}%</text>`;
+  s+=`<text x="${X(2.2)}" y="${Y(5.5)-6}" font-size="11" text-anchor="middle" fill="var(--mute)">pits</text>`;
+  $('wRob').innerHTML=s;
+}
+
+/* ---------- tests ---------- */
+const TESTS=[
+['Ranked search (the beam)','test_ranked_search.py',15,'Reaches the goal; expands only the top 3; dormant paths re-enter; physics blocks the forbidden jump; uses inspect when it helps; guesses instead of asking; no guess when too uncertain; guess penalty small when likely; reassessment confirms or refutes a guess (refuted paths drop); outcome fan-out does not hide the better action; collapsed outcomes scored by the whole action and rechecked; an inspect choice keeps its score when rechecked (the bug fixed today).'],
+['Barrier example','test_barrier.py',4,'Looks when the gain beats the cost; guesses "square" when looking costs too much or is impossible; still looks at high cost when the shape is a coin flip.'],
+['Earlier prototype','test_pruned_search.py',4,'Finds the goal with and without reassessment; pruning happens; expansion budget respected.'],
+['Benchmark worlds and harness','test_bench.py',12,'Grids are solvable; oracle satisfies the Bellman equation and has zero regret; model probabilities never exceed 1; closed doors block and are learned; noise-free estimator is exact; search agents are optimal without noise; the 150-call budget holds; square blocks and circle is pushed through; a jammed crate blocks the north gap.'],
+['Round 1–3 steps','counted, backup, select',10,'One estimate per state; goal-on-top waits for a better goal path; backup covers all outcomes and converges on cycles; selection follows the backed-up plan, then widens.'],
+['GraphSearch (the winner)','test_graph_search.py',77,'75 are one check over 25 seeds × 3 budgets: the 191-line rewrite makes the same expansions and the same action values as the round 3 design. Also: warm backup equals cold backup; each state costs one call; goals are free.'],
+['Experiments not adopted','experiments/',129,'126 check that exact lower/upper bounds bracket the true values and that stopping early keeps the answer; 3 check the value-of-information tip choice.']
+];
+const tmax=Math.max(...TESTS.map(t=>t[2]));
+$('tl').innerHTML=TESTS.map(t=>`<div class="tg"><div><span class="n">${t[2]}</span><h3>${esc(t[0])}</h3><span class="small"><code>${esc(t[1])}</code></span><div class="odd" style="grid-template-columns:minmax(0,1fr)"><div class="t"><i style="width:${(100*t[2]/tmax).toFixed(1)}%"></i></div></div></div><p style="margin:0">${esc(t[3])}</p></div>`).join('');
+
+/* ---------- errors ---------- */
+const OR=D.oracle;
+const B=[['Grid, noise 0.3','grid-0.3',[0.291,0.360,0.367,0.374],[0.51,0.57,0.56,0.59],0.569],['Grid, noise 0.5','grid-0.5',[0.206,0.335,0.361,0.370],[0.40,0.53,0.54,0.57],0.569],['Grid, noise 0.8','grid-0.8',[0.148,0.299,0.351,0.362],[0.31,0.51,0.56,0.55],0.569],['Robot room, noise 0.5','robot-0.5',[0.509,0.694,0.752,0.753],[0.57,0.85,0.88,0.89],0.880]];
+const AG=['Round 0 ranked','Round 1 counted','Round 2 backup','Round 3 graph'];
+const gmax=Math.max(...B.map(b=>OR[b[1]]-b[2][0]));
+$('robOr').textContent=OR['robot-0.5'].toFixed(3);
+$('bench').innerHTML=B.map(b=>{const o=OR[b[1]];return `<div><div class="bh">${b[0]}</div><div class="small" style="margin-bottom:4px">oracle ${o.toFixed(3)} · final ${b[2][3].toFixed(3)}</div>`+
+  b[2].map((v,k)=>{const g=Math.max(0,o-v);return `<div class="gb${k===3?' win':''}"><span>${AG[k]}</span><div class="t"><i style="width:${(100*g/gmax).toFixed(1)}%"></i></div><span class="v">${g.toFixed(3)}</span></div>`;}).join('')+
+  `<div class="bh" style="margin-top:14px">Probability of reaching the goal</div><div class="small" style="margin-bottom:4px">best possible ${b[4].toFixed(2)} (exact, no discount)</div>`+
+  b[3].map((v,k)=>`<div class="gb${k===3?' win':''}"><span>${AG[k]}</span><div class="t"><i style="width:${(100*v).toFixed(1)}%"></i></div><span class="v">${v.toFixed(2)}</span></div>`).join('')+'</div>';}).join('');
+const STEPS=[
+['+0.133','Round 1','Cache one estimate per state, prune repeated states, stop when a goal path is on top','The biggest drop, on every benchmark. Before it, the agent often wandered until the step limit: at grid noise 0.8, 63 of 150 held-out episodes timed out for the ranked search, 15 after this change. Re-asking the estimator to verify gave nothing, a first sign that its error is a fixed bias per state.'],
+['+0.036','Round 2','Choose the real action by expectimax backup over everything explored','Instead of acting on the single best path, back every explored outcome up through the model\'s probabilities. Largest where noise is highest (+0.053 at grid 0.8) and in the robot room (+0.058, timeouts 9 → 0).'],
+['+0.007','Round 3','Expand the open tips of the backed-up plan','Uses the backup to choose what to search, not only what to do. It spends about 127 of the 150 calls per decision against about 50 before. Small but clear.'],
+['≈ 0','Rounds 4–6','Pessimism, targeted re-estimation, soft backup, value-of-information selection, MCTS, MaxUCT, RTDP','None beat 2 standard errors. Round 5 rewrote the winner as one 191-line module with the same decisions and about 3× less CPU. What is left at high noise is mostly deaths from risky moves the biased estimator misjudges.']
+];
+$('steps').innerHTML=STEPS.map(s=>`<div class="st"><div class="g">${s[0]}<small>${s[1]}</small></div><div><h3>${esc(s[2])}</h3><p style="margin:0">${esc(s[3])}</p></div></div>`).join('');
+}
+</script>
+</body>
+</html>
